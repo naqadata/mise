@@ -9,7 +9,7 @@ bootstrap:
     mise install
     mise exec -- pnpm install --frozen-lockfile
     mise exec -- python -m venv .venv
-    .venv/bin/pip install -r requirements.lock
+    .venv/bin/pip install -r requirements.lock -r requirements-dev.lock
 
 # Run the API at loopback only (build the web assets first).
 api: build
@@ -22,6 +22,14 @@ web:
 # Run deterministic local checks.
 test:
     PYTHONPATH=services/api .venv/bin/pytest
+
+# Lint Python source and tests.
+lint:
+    .venv/bin/ruff check services/api tests scripts
+
+# Typecheck the web workspace without emitting build assets.
+typecheck:
+    mise exec -- pnpm --filter @mise/web typecheck
 
 # Build the web workspace.
 build:

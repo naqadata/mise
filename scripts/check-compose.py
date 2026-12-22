@@ -5,7 +5,6 @@ import json
 import subprocess
 import sys
 
-
 OVERLAYS = {"dev": "compose.dev.yaml", "prod": "compose.prod.yaml"}
 
 

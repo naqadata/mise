@@ -1,0 +1,51 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches:
+      - main
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  quality:
+    name: quality
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v7
+
+      - name: Install pinned project tools
+        uses: jdx/mise-action@v5
+
+      - name: Bootstrap locked dependencies
+        run: just bootstrap
+
+      - name: Lint Python
+        run: just lint
+
+      - name: Typecheck frontend
+        run: just typecheck
+
+      - name: Run API and contract tests
+        run: just test
+
+      - name: Build frontend
+        run: just build
+
+      - name: Check Compose boundaries
+        run: just compose-check && just compose-prod-check
+
+      - name: Smoke test the API and compiled frontend in Compose
+        run: just compose-smoke
+
+      - name: Stop isolated Compose project
+        if: always()
+        run: just compose-down
