@@ -1,0 +1,79 @@
+import { useState } from 'react';
+
+type Group<T> = { name?: string } & T;
+type Recipe = { title: string; description?: string; ingredientGroups: Group<{items: {id: string; display: string}[]}>[]; instructionGroups: Group<{steps: {id: string; text: string}[]}>[]; notes?: {kind: string; text: string}[] };
+type Preview = { submissionId: string; payload: { recipe: Recipe }; duplicate: { id: string; title: string } | null };
+type Result = { status: string; recipeId?: string | null; duplicate?: { id: string; title: string } };
+
+async function send(path: string, body: string) {
+  const response = await fetch(path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body, cache: 'no-store' });
+  const result = await response.json();
+  if (!response.ok) throw new Error(typeof result.detail === 'string' ? result.detail : 'The request could not be completed.');
+  return result;
+}
+
+export function ImportRecipe() {
+  const [text, setText] = useState('');
+  const [preview, setPreview] = useState<Preview | null>(null);
+  const [confirmed, setConfirmed] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState('');
+  const [result, setResult] = useState<Result | null>(null);
+
+  async function inspect() {
+    setBusy(true); setMessage(''); setPreview(null); setConfirmed(false); setResult(null);
+    try { setPreview(await send('/api/imports/preview', text) as Preview); }
+    catch (error) { setMessage(error instanceof Error ? error.message : 'Preview failed.'); }
+    finally { setBusy(false); }
+  }
+  async function save(copy: boolean) {
+    if (!preview || !confirmed) return;
+    setBusy(true); setMessage('');
+    try {
+      const response = await send('/api/imports/confirm', JSON.stringify({ confirmed: true, submission: {
+        submissionId: preview.submissionId, payload: preview.payload, duplicatePolicy: copy ? 'allow_identical' : 'review',
+      } })) as Result;
+      setResult(response);
+      if (response.status === 'duplicate' && response.duplicate) setPreview({ ...preview, duplicate: response.duplicate });
+      else setPreview(null);
+    } catch (error) { setMessage(error instanceof Error ? error.message : 'Save failed. Try again.'); }
+    finally { setBusy(false); }
+  }
+  function cancel() { setText(''); setPreview(null); setConfirmed(false); setResult(null); setMessage('Import cancelled. Nothing was saved.'); }
+
+  return <section className="import-card" aria-labelledby="import-heading">
+    <p className="eyebrow">MANUAL IMPORT</p>
+    <h2 id="import-heading">Import a recipe</h2>
+    <p>Paste a portable Mise v1 recipe JSON document, then review it before saving.</p>
+    <label htmlFor="recipe-json">Recipe JSON</label>
+    <textarea id="recipe-json" value={text} disabled={busy} spellCheck={false} onChange={(event) => {
+      setText(event.target.value); setPreview(null); setConfirmed(false); setResult(null); setMessage('');
+    }} placeholder="Paste recipe JSON here" />
+    <div className="actions"><button type="button" disabled={busy || !text.trim()} onClick={inspect}>Preview recipe</button>
+      <button type="button" className="secondary" disabled={busy || !text} onClick={cancel}>Cancel</button></div>
+    {message && <p role="alert" className="notice">{message}</p>}
+    {result && result.status !== 'duplicate' && <p role="status" className="notice">{result.status === 'replayed' ? 'This submission was already processed.' : 'Recipe saved.'}</p>}
+    {preview && <div className="preview" aria-labelledby="preview-heading">
+      <h3 id="preview-heading">Review: {preview.payload.recipe.title}</h3>
+      <p>Review every field, including quantities, instructions, notes and source details.</p>
+      {preview.payload.recipe.description && <p>{preview.payload.recipe.description}</p>}
+      <h4>Ingredients</h4>
+      {preview.payload.recipe.ingredientGroups.map((group, index) => <div key={index}>
+        {group.name && <strong>{group.name}</strong>}
+        <ul>{group.items.map(item => <li key={item.id}>{item.display}</li>)}</ul>
+      </div>)}
+      <h4>Instructions</h4>
+      {preview.payload.recipe.instructionGroups.map((group, index) => <div key={index}>
+        {group.name && <strong>{group.name}</strong>}
+        <ol>{group.steps.map(step => <li key={step.id}>{step.text}</li>)}</ol>
+      </div>)}
+      {preview.payload.recipe.notes?.length ? <><h4>Notes</h4><ul>{preview.payload.recipe.notes.map((note, index) => <li key={index}>{note.text}</li>)}</ul></> : null}
+      <details><summary>Review all recipe data and source details</summary><pre tabIndex={0}>{JSON.stringify(preview.payload, null, 2)}</pre></details>
+      {preview.duplicate && <p className="notice" role="status">An identical recipe already exists: {preview.duplicate.title}. You can cancel or deliberately save another copy.</p>}
+      <label className="consent"><input type="checkbox" checked={confirmed} disabled={busy} onChange={(event) => setConfirmed(event.target.checked)} />
+        I reviewed this recipe. It is complete and clear, and I approve saving it as shown.</label>
+      <div className="actions"><button type="button" disabled={busy || !confirmed} onClick={() => save(Boolean(preview.duplicate))}>{preview.duplicate ? 'Save another copy' : 'Save recipe as shown'}</button>
+        <button type="button" className="secondary" disabled={busy} onClick={cancel}>Cancel import</button></div>
+    </div>}
+  </section>;
+}

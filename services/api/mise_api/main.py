@@ -10,6 +10,7 @@ from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
+from .imports import router as imports_router
 from .recipes import router as recipes_router
 from .storage import RecipeStore
 
@@ -81,6 +82,7 @@ def create_app(static_dir: Path | None = None, database_path: Path | None = None
 
     app = FastAPI(title="Mise", version="0.1.0", lifespan=lifespan)
     app.include_router(recipes_router)
+    app.include_router(imports_router)
     app.add_middleware(TrustedHostMiddleware, allowed_hosts=hosts)
 
     @app.exception_handler(Exception)
@@ -110,7 +112,7 @@ def create_app(static_dir: Path | None = None, database_path: Path | None = None
                 response = await call_next(request)
         else:
             response = await call_next(request)
-        if request.url.path.startswith("/api/recipes"):
+        if request.url.path.startswith(("/api/recipes", "/api/imports")):
             response.headers["Cache-Control"] = "no-store"
         return response
 
