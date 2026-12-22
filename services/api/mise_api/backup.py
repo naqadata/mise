@@ -12,6 +12,7 @@ import shutil
 import sqlite3
 import stat
 import tempfile
+import time
 import uuid
 from collections.abc import Iterator
 from dataclasses import dataclass
@@ -54,7 +55,7 @@ class BackupConfig:
 
 
 @contextlib.contextmanager
-def operation_lock(database_path: Path) -> Iterator[None]:
+def operation_lock(database_path: Path, timeout: float = 5.0) -> Iterator[None]:
     """Serialize backup, restore, and future importer writes across local processes."""
     lock_path = database_path.parent / OPERATION_LOCK
     lock_path.parent.mkdir(parents=True, exist_ok=True)
@@ -68,7 +69,16 @@ def operation_lock(database_path: Path) -> Iterator[None]:
             raise BackupError("operation lock must not be a symbolic link") from error
         raise
     try:
-        fcntl.flock(descriptor, fcntl.LOCK_EX)
+        deadline = time.monotonic() + timeout
+        while True:
+            try:
+                fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except BlockingIOError as error:
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    raise BackupError("timed out waiting for database operation lock") from error
+                time.sleep(min(0.05, remaining))
         yield
     finally:
         fcntl.flock(descriptor, fcntl.LOCK_UN)

@@ -10,7 +10,7 @@ Each snapshot is first built in a private staging directory on the backup target
 
 The versioned asset manifest records each relative path, size, and SHA-256 digest under `MISE_DATA_DIR`. It does not copy media bytes. This lets a later media store check an immutable backup inventory against the original files without putting large media blobs in the database backup. Missing media remains a restore limitation until media storage is separately designed.
 
-Backup, restore, and importer writes share an OS-level operation lock next to the SQLite database. Importers must acquire `operation_lock(database_path)` and call `assert_writes_enabled(database_path)` before changing SQLite or asset files. No importer currently exists. Restore also leaves a durable marker if interrupted so a future importer fails closed until an operator has inspected the database and explicitly cleared the marker.
+Backup, restore, and importer writes share an OS-level operation lock next to the SQLite database. Importers must acquire `operation_lock(database_path)` and call `assert_writes_enabled(database_path)` before changing SQLite or asset files. Recipe storage uses this lock for migrations and writes; no importer currently exists. Restore also leaves a durable marker if interrupted so a future importer fails closed until an operator has inspected the database and explicitly cleared the marker.
 
 ## Local commands
 
