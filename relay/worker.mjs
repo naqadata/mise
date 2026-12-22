@@ -81,7 +81,11 @@ export default { async fetch(req,env) {
     if (!machine(req,env)) return json({error:'unauthorized'},403);
     if (!await rate(env.DB, 'machine')) return json({error:'rate limited'},429);
     if (url.pathname === '/api/importer/pending' && req.method === 'GET') {
-      const {results} = await env.DB.prepare('SELECT id,digest,policy,envelope,created FROM submissions WHERE terminal_at IS NULL ORDER BY created,id LIMIT ?').bind(PAGE).all();
+      const offsets = url.searchParams.getAll('offset');
+      if ([...url.searchParams.keys()].some(key => key !== 'offset') || offsets.length > 1 ||
+          (offsets.length && !/^(?:0|[1-9][0-9]{0,2})$/.test(offsets[0])) || Number(offsets[0] || 0) > CAP_COUNT) return json({error:'invalid request'},400);
+      const offset = Number(offsets[0] || 0);
+      const {results} = await env.DB.prepare('SELECT id,digest,policy,envelope,created FROM submissions WHERE terminal_at IS NULL ORDER BY created,id LIMIT ? OFFSET ?').bind(PAGE,offset).all();
       return json({items:results.map(r=>({id:r.id,digest:r.digest,duplicatePolicy:r.policy,envelope:JSON.parse(r.envelope),created:r.created}))});
     }
     if (url.pathname === '/api/importer/ack' && req.method === 'POST') {

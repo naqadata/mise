@@ -59,3 +59,7 @@ compose-smoke: compose-up
 # Stop the isolated local Compose project.
 compose-down:
     docker compose -f compose.yaml -f compose.dev.yaml down
+
+# Validate the optional importer isolation without starting it.
+importer-compose-check:
+    mise exec -- python scripts/check-importer-compose.py

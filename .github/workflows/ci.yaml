@@ -44,7 +44,7 @@ jobs:
         run: just build
 
       - name: Check Compose boundaries
-        run: just compose-check && just compose-prod-check
+        run: just compose-check && just compose-prod-check && just importer-compose-check
 
       - name: Smoke test the API and compiled frontend in Compose
         run: just compose-smoke

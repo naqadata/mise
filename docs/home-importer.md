@@ -1,0 +1,26 @@
+# Outbound-only home importer
+
+This local implementation is not a deployment. Live Site provisioning, credential creation, network changes and actual Malcolm deployment need explicit owner approval. Private Site access, SIWC, custom-header forwarding and D1 behavior remain unverified deployment gates; local TLS and mock tests do not establish them.
+
+The importer connects only to the configured HTTPS origin using system-trusted TLS, rejects redirects and does not use proxy environment variables. It sends the platform SIWC token and the independent importer token through their dedicated headers. It bounds and strictly parses relay responses, validates every envelope and digest locally, and never fetches recipe URLs or executes recipe content. A digest verifies consistency, not authenticity against a compromised relay.
+
+An SQLite transaction commits a durable submission ID, digest, original policy and outcome together with recipe processing. Acknowledgements follow the commit; lost acknowledgements are safely retried. Duplicate recipes with `review` are kept locally for explicit decision; no overwrite occurs. Permanently invalid items with usable identity are recorded with a sanitized reason and acknowledged as rejected. An item without a usable ID/digest or with a conflicting local ID cannot be safely acknowledged: it is skipped with `attention` status, and bounded relay pagination permits other items to progress. Investigate such items with the owner; do not manually purge a pending recipe without authorization. At most 500 review envelopes are retained; a full review queue stops processing until reviewed. Minimal receipt records are retained indefinitely, including rejected outcomes. The relay retains its receipt for 30 days and can accept a reused ID thereafter; local records still prevent duplicate processing.
+
+## Local commands and configuration
+
+Run from the project root using the bootstrapped environment, with a local database path and an explicitly approved private relay origin:
+
+```sh
+PYTHONPATH=services/api .venv/bin/python -m mise_api.importer status
+PYTHONPATH=services/api .venv/bin/python -m mise_api.importer sync
+PYTHONPATH=services/api .venv/bin/python -m mise_api.importer run
+PYTHONPATH=services/api .venv/bin/python -m mise_api.importer review-show SUBMISSION_ID
+PYTHONPATH=services/api .venv/bin/python -m mise_api.importer review-discard SUBMISSION_ID
+PYTHONPATH=services/api .venv/bin/python -m mise_api.importer review-save-copy SUBMISSION_ID
+```
+
+`sync` and `run` read `MISE_RELAY_ORIGIN` (HTTPS origin only), `MISE_SIWC_FILE`, and `MISE_IMPORTER_TOKEN_FILE`. Each secret file must be a regular non-symlink file, at most 4096 bytes and not group/other writable. The application token must be 64 lowercase hexadecimal characters. Inject secrets at runtime; never put values in command arguments, logs, checked-in files or chats. The database defaults to `.local/db/mise.sqlite3`, or can be set with `MISE_DATABASE_PATH`. Status lists pending review IDs, rejected count, current state and last successful full sync. `review-show` intentionally prints the local recipe; use a private terminal. `review-discard` and `review-save-copy` are explicit decisions and clear the stored review payload. The acknowledgement remains `review` on replay.
+
+Normal polling is every 30 seconds with jitter. Transient network and storage failures back off exponentially with jitter up to a bounded interval; HTTP 401/403 pauses the process and records `authorization_failed`, requiring credential correction and restart. Failure to persist a status is reported without exposing content. To manually sync or inspect a running deployment use the same image and database with the appropriate command, following the operator's approved host and secret setup.
+
+`compose.importer.yaml` is an optional, inactive-by-default overlay, not a deployment. It adds a non-root, read-only container with no published ports, dropped capabilities, no Docker socket, only the database directory and two read-only secret-file mounts. Use `just importer-compose-check` to inspect its rendered configuration. Outbound traffic is not restricted by Compose itself: where practical restrict egress externally to the approved relay and DNS, without opening inbound access. Verify ownership and read permissions for the configured UID, actual network restrictions, local backup/restore and safe secret rotation before production. SQLite on local block storage and the existing restore lock remain required; a relay acknowledgement is not an independent backup.

@@ -64,6 +64,8 @@ def resolve_submission(store: RecipeStore, envelope: dict) -> dict:
     fingerprint = canonical_digest(payload)
     submission_id = str(uuid.UUID(envelope["submissionId"]))
     with store.write() as connection:
+        if connection.execute("SELECT 1 FROM relay_receipts WHERE submission_id=?", (submission_id,)).fetchone():
+            raise ConflictError("submission ID already used by relay import")
         receipt = connection.execute(
             "SELECT fingerprint, recipe_id FROM import_receipts WHERE submission_id=?",
             (submission_id,),
