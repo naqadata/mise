@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hashlib
 import json
 import sqlite3
 import urllib.error
@@ -7,6 +8,7 @@ from pathlib import Path
 from uuid import uuid4
 
 import pytest
+import rfc8785
 from mise_api import importer
 from mise_api.contract import canonical_digest
 from mise_api.storage import ConflictError, RecipeStore
@@ -74,19 +76,39 @@ def test_duplicate_review_is_durable_and_explicit(store):
         importer.review(store, duplicate['id'], 'save-copy')
 
 
-def test_invalid_digest_quarantined_without_payload_and_replay_conflict(store):
-    entry = item(); entry['digest'] = 'a' * 64
+def test_metadata_mismatches_remain_pending_without_ack(store):
+    cases = []
+    wrong_id = item()
+    wrong_id['id'] = str(uuid4())
+    cases.append(wrong_id)
+    wrong_digest = item()
+    wrong_digest['digest'] = 'a' * 64 if wrong_digest['digest'] != 'a' * 64 else 'b' * 64
+    cases.append(wrong_digest)
+    wrong_policy = item()
+    wrong_policy['duplicatePolicy'] = 'allow_identical'
+    cases.append(wrong_policy)
+
+    for entry in cases:
+        relay = FakeRelay([entry])
+        assert importer.sync_once(store, relay) == 0
+        assert relay.acks == []
+        assert not store.list(10, 0)
+    assert importer.status(store)['state']['state'] == 'attention'
+    with store.write() as db:
+        assert db.execute('SELECT count(*) FROM relay_receipts').fetchone()[0] == 0
+
+
+def test_invalid_recipe_with_matching_identity_and_digest_is_rejected(store):
+    entry = item()
+    entry['envelope']['payload']['schemaVersion'] = 999
+    entry['digest'] = hashlib.sha256(rfc8785.dumps(entry['envelope']['payload'])).hexdigest()
     relay = FakeRelay([entry])
     assert importer.sync_once(store, relay) == 1
-    assert relay.acks[-1][2] == 'rejected'
+    assert relay.acks == [(entry['id'], entry['digest'], 'rejected')]
     assert not store.list(10, 0)
-    assert importer.status(store)['state']['state'] == 'attention'
     with store.write() as db:
         row = db.execute('SELECT outcome,review_envelope,failure_code FROM relay_receipts').fetchone()
         assert tuple(row) == ('rejected', None, 'invalid_submission')
-    changed = item(); changed['id'] = entry['id']; changed['envelope']['submissionId'] = entry['id']
-    with pytest.raises(ConflictError):
-        importer.process(store, changed)
 
 
 def test_failed_transaction_never_acknowledges(store, monkeypatch):
@@ -117,7 +139,7 @@ def test_replay_rejects_policy_and_content_conflicts(store):
     with pytest.raises(ConflictError):
         importer.process(store, changed)
     corrupt = json.loads(json.dumps(original)); corrupt['envelope']['payload']['recipe']['title'] = 'Synthetic change'
-    with pytest.raises(ConflictError):
+    with pytest.raises(importer.PermanentError):
         importer.process(store, corrupt)
 
 
@@ -270,3 +292,39 @@ def test_exponential_backoff_and_jitter_remain_bounded(monkeypatch):
     monkeypatch.setattr(importer.random, 'uniform', lambda low, high: high)
     assert importer.jittered_delay(60) == 72
     assert importer.jittered_delay(900) == 900
+
+
+def test_pagination_handles_mutation_with_blocked_items_across_pages(store):
+    blocked_a, blocked_b, valid_c = [item() for _ in range(3)]
+    blocked_a['digest'] = 'a' * 64 if blocked_a['digest'] != 'a' * 64 else 'b' * 64
+    blocked_b['duplicatePolicy'] = 'allow_identical'
+    class MutatingRelay(FakeRelay):
+        def __init__(self, values):
+            super().__init__(values)
+            self.offsets = []
+        def poll(self, offset=0):
+            self.offsets.append(offset)
+            return super().poll(offset)
+    relay = MutatingRelay([blocked_a, *[item() for _ in range(8)], blocked_b, valid_c])
+    # Make the second item a repeated valid payload under a distinct ID; each successful ack
+    # removes it from the live queue while blocked rows remain at the head.
+    assert importer.sync_once(store, relay) == 9
+    assert relay.offsets == [0, 2]
+    assert len(relay.items) == 2
+    assert importer.status(store)['state']['state'] == 'attention'
+
+
+def test_pagination_progresses_when_ack_mutation_shrinks_page(store):
+    blocked = item(); blocked['digest'] = 'f' * 64
+    values = [blocked] + [item() for _ in range(20)]
+    class MutatingRelay(FakeRelay):
+        def __init__(self, items):
+            super().__init__(items); self.offsets = []
+        def poll(self, offset=0):
+            self.offsets.append(offset)
+            return super().poll(offset)
+    relay = MutatingRelay(values)
+    assert importer.sync_once(store, relay) == 20
+    assert relay.items == [blocked]
+    assert relay.offsets == [0, 1, 1]
+    assert importer.status(store)['state']['state'] == 'attention'

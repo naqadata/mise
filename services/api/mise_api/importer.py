@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
 import http.client
 import json
 import os
@@ -16,6 +17,8 @@ import urllib.request
 import uuid
 from pathlib import Path
 from urllib.parse import urlsplit
+
+import rfc8785
 
 from .backup import BackupError
 from .contract import (
@@ -160,18 +163,41 @@ def process(store: RecipeStore, item: object) -> tuple[str, str, str]:
             raise ContractError("invalid item")
         if type(item["created"]) is not int or item["created"] < 0:
             raise ContractError("invalid timestamp")
-        envelope = validate_envelope(item["envelope"])
-        if (str(uuid.UUID(envelope["submissionId"])) != identity
-                or envelope["duplicatePolicy"] != item["duplicatePolicy"]
-                or canonical_digest(envelope["payload"]) != digest):
-            raise ContractError("item mismatch")
-        policy = envelope["duplicatePolicy"]
-        encoded = json.dumps(envelope, ensure_ascii=False, separators=(",", ":"))
-        if len(encoded.encode()) > MAX_JSON_BYTES:
-            raise ContractError("envelope too large")
-        valid = True
+        envelope = item["envelope"]
+        if not isinstance(envelope, dict):
+            raise ContractError("invalid envelope")
+        envelope_id = envelope.get("submissionId")
+        envelope_policy = envelope.get("duplicatePolicy")
+        payload = envelope.get("payload")
+        # Relay metadata disagreement is not evidence that the recipe is invalid.
+        if envelope_id != identity or item["duplicatePolicy"] != envelope_policy:
+            raise PermanentError("relay metadata mismatch")
+        if not isinstance(payload, dict):
+            raise PermanentError("relay payload cannot be authenticated")
+        try:
+            observed_digest = hashlib.sha256(rfc8785.dumps(payload)).hexdigest()
+        except (ValueError, TypeError, rfc8785.CanonicalizationError) as error:
+            raise PermanentError("relay payload cannot be authenticated") from error
+        if observed_digest != digest:
+            raise PermanentError("relay digest mismatch")
+        try:
+            envelope = validate_envelope(envelope)
+        except ContractError:
+            valid = False
+            policy = envelope_policy if envelope_policy in {"review", "allow_identical"} else None
+            encoded = None
+        else:
+            valid = True
+            policy = envelope_policy
+            encoded = json.dumps(envelope, ensure_ascii=False, separators=(",", ":"))
+        if valid and envelope["duplicatePolicy"] != item["duplicatePolicy"]:
+            raise PermanentError("relay policy mismatch")
+        if valid and len(encoded.encode()) > MAX_JSON_BYTES:
+            raise PermanentError("relay envelope exceeds contract bound")
+    except PermanentError:
+        raise
     except (ContractError, TypeError, ValueError, KeyError):
-        policy, encoded, valid = None, None, False
+        raise PermanentError("relay metadata cannot be authenticated") from None
 
     with store.write() as connection:
         old = connection.execute("SELECT digest, policy, outcome FROM relay_receipts WHERE submission_id=?",
