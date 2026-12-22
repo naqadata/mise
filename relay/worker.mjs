@@ -57,11 +57,34 @@ async function mcp(req, env) {
   if (!rpc || rpc.jsonrpc !== '2.0' || !['string','number'].includes(typeof rpc.id)) return json({error:'invalid request'},400);
   let result;
   if (rpc.method === 'server/discover') result = {supportedVersions:['2026-07-28'],capabilities:{tools:{}}};
-  else if (rpc.method === 'tools/list') result = {tools:[{name:'submit',inputSchema:{type:'object',additionalProperties:false,properties:{submissionId:{type:'string'},duplicatePolicy:{enum:['review','allow_identical']},payload:{type:'object'}},required:['submissionId','duplicatePolicy','payload']}},{name:'receipt_status',inputSchema:{type:'object',additionalProperties:false,properties:{id:{type:'string'}},required:['id']}},{name:'schema',inputSchema:{type:'object',additionalProperties:false,properties:{}}}]};
+  else if (rpc.method === 'tools/list') result = {tools:[
+    {name:'schema',description:'Return the current Mise recipe submission schema and byte limit. Call before extraction when uncertain.',inputSchema:{type:'object',additionalProperties:false,properties:{}}},
+    {name:'preview',description:'Validate and return a recipe snapshot for the user to review. This never queues or saves. Extract only the latest agreed recipe from the current conversation; omit unknown facts. Dry ingredients use grams and liquids use US volume only when the source supports that unit. Never infer density conversions. Ask about material missing facts. Call submit only after the user explicitly approves this exact preview.',inputSchema:{type:'object',additionalProperties:false,properties:{submissionId:{type:'string',format:'uuid'},duplicatePolicy:{enum:['review','allow_identical']},payload:{type:'object'}},required:['submissionId','duplicatePolicy','payload']}},
+    {name:'submit',description:'Queue an exact previewed snapshot only after explicit user approval of that snapshot. Pass the same submissionId, duplicatePolicy and payload returned by preview and its digest as expectedDigest. Do not revise content between preview and approval. Default duplicatePolicy to review. Platform confirmation must remain enabled. Returns queued or an existing idempotent receipt.',inputSchema:{type:'object',additionalProperties:false,properties:{submissionId:{type:'string',format:'uuid'},duplicatePolicy:{enum:['review','allow_identical']},payload:{type:'object'},expectedDigest:{type:'string',pattern:'^[0-9a-f]{64}$'}},required:['submissionId','duplicatePolicy','payload','expectedDigest']}},
+    {name:'receipt_status',description:'Read the state for a submission previously sent by this owner. Returns queued, imported, review, rejected, or not found without returning recipe content.',inputSchema:{type:'object',additionalProperties:false,properties:{id:{type:'string',format:'uuid'}},required:['id']}}
+  ]};
   else if (rpc.method === 'tools/call') {
     const args = rpc.params?.arguments, name = rpc.params?.name; let value;
     try {
-      if (name === 'submit') value = await submit(env.DB,args);
+      if (name === 'preview') {
+        validateEnvelope(args);
+        value = {submissionId:args.submissionId,digest:canonicalDigest(args.payload),duplicatePolicy:args.duplicatePolicy,payload:args.payload,approvalRequired:true,queued:false};
+      }
+      else if (name === 'submit') {
+        if (!args || Object.keys(args).sort().join(',') !== 'duplicatePolicy,expectedDigest,payload,submissionId' ||
+            typeof args.expectedDigest !== 'string') value = {error:'preview snapshot mismatch'};
+        else {
+          const {expectedDigest,...envelope}=args;
+          try {
+            validateEnvelope(envelope);
+            if (canonicalDigest(envelope.payload) !== expectedDigest) value={error:'preview snapshot mismatch'};
+            else {
+              value=await submit(env.DB,envelope);
+              if (value.digest && value.digest !== expectedDigest) value={error:'submission digest conflict'};
+            }
+          } catch { value={error:'invalid submission'}; }
+        }
+      }
       else if (name === 'receipt_status' && args && Object.keys(args).length === 1 && typeof args.id === 'string' && uuidPattern.test(args.id.toLowerCase())) {
         const row = await env.DB.prepare('SELECT digest,created,terminal_at,outcome FROM submissions WHERE id = ? AND (terminal_at IS NULL OR terminal_at > ?)').bind(args.id.toLowerCase(),now()-RETENTION).first();
         value = row ? {state:row.terminal_at === null ? 'queued' : row.outcome, digest:row.digest, stale:row.terminal_at === null && row.created <= now()-STALE} : {error:'not found'};

@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import worker from './worker.mjs';
+import { canonicalDigest } from './contract.mjs';
 const fixture = JSON.parse(readFileSync(new URL('../contracts/fixture-envelope-synthetic.json',import.meta.url)));
 function database(path = ':memory:', initialize = true) {
  const sql = new DatabaseSync(path); if (initialize) sql.exec(readFileSync(new URL('./drizzle/0000_overrated_ultron.sql',import.meta.url),'utf8'));
@@ -12,7 +13,7 @@ function database(path = ':memory:', initialize = true) {
 }
 const token='a'.repeat(64), headers={'content-type':'application/json','oai-authenticated-user-id':'owner'};
 const request = (path, method='GET', payload, extra={}) => new Request(`https://example.test${path}`,{method,headers:extra,body:payload === undefined ? undefined : JSON.stringify(payload)});
-async function rpc(env,name,args,auth=headers) {let res=await worker.fetch(request('/mcp','POST',{jsonrpc:'2.0',id:1,method:'tools/call',params:{name,arguments:args}},auth),env);return {status:res.status,body:await res.json()};}
+async function rpc(env,name,args,auth=headers) {if(name==='submit' && args && !args.expectedDigest) {let digest;try{digest=canonicalDigest(args.payload)}catch{digest='0'.repeat(64)}args={...args,expectedDigest:digest};}let res=await worker.fetch(request('/mcp','POST',{jsonrpc:'2.0',id:1,method:'tools/call',params:{name,arguments:args}},auth),env);return {status:res.status,body:await res.json()};}
 test('auth separation, replay, conflict, poll and idempotent acknowledgement',async()=>{
  const DB=database(), env={DB,OWNER_ID:'owner',IMPORTER_TOKEN:token};
  assert.equal((await rpc(env,'submit',fixture,{'content-type':'application/json','x-mise-importer-token':token})).status,403);
@@ -169,4 +170,25 @@ test('bounded offset allows progressing past unacknowledgeable oldest items',asy
  for(const query of ['offset=501','offset=-1','offset=1&offset=2','unexpected=1']) {
   assert.equal((await worker.fetch(request('/api/importer/pending?'+query,'GET',undefined,auth),env)).status,400);
  }
+});
+
+test('MCP preview is read-only and submit requires the exact approved digest',async()=>{
+ const DB=database(),env={DB,OWNER_ID:'owner',IMPORTER_TOKEN:token};
+ const list=await worker.fetch(request('/mcp','POST',{jsonrpc:'2.0',id:1,method:'tools/list'},headers),env);
+ const tools=(await list.json()).result.tools;
+ assert.deepEqual(tools.map(t=>t.name),['schema','preview','submit','receipt_status']);
+ assert.match(tools.find(t=>t.name==='preview').description,/never queues or saves/i);
+ const envelope=structuredClone(fixture);
+ const preview=await rpc(env,'preview',envelope);
+ const snapshot=JSON.parse(preview.body.result.content[0].text);
+ assert.equal(snapshot.queued,false); assert.equal(snapshot.approvalRequired,true);
+ assert.equal(DB.sql.prepare('SELECT count(*) AS n FROM submissions').get().n,0);
+ const changed=structuredClone(envelope); changed.payload.recipe.title+=' changed';
+ const mismatch=await rpc(env,'submit',{...changed,expectedDigest:snapshot.digest});
+ assert.equal(JSON.parse(mismatch.body.result.content[0].text).error,'preview snapshot mismatch');
+ assert.equal(DB.sql.prepare('SELECT count(*) AS n FROM submissions').get().n,0);
+ const accepted=await rpc(env,'submit',{...envelope,expectedDigest:snapshot.digest});
+ assert.equal(JSON.parse(accepted.body.result.content[0].text).state,'queued');
+ const retry=await rpc(env,'submit',{...envelope,expectedDigest:snapshot.digest});
+ assert.equal(JSON.parse(retry.body.result.content[0].text).digest,snapshot.digest);
 });
