@@ -11,5 +11,7 @@ node_modules
 dist
 apps/web/dist
 research
-contracts
+contracts/*
+!contracts/recipe-v1.schema.json
+!contracts/submission-v1.schema.json
 tests

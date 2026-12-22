@@ -17,7 +17,7 @@ from uuid import UUID
 import rfc8785
 from jsonschema import Draft202012Validator, FormatChecker
 
-ROOT = Path(__file__).resolve().parents[3]
+ROOT = next(parent for parent in Path(__file__).resolve().parents if (parent / "contracts").is_dir())
 MAX_JSON_BYTES = 100 * 1024
 MAX_JSON_DEPTH = 32
 MAX_INGREDIENTS = 500
