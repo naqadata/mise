@@ -1,0 +1,160 @@
+{
+  "schemaVersion": 1,
+  "provenance": {
+    "source": "manual"
+  },
+  "recipe": {
+    "title": "Fixture: spiced tomato dip",
+    "yield": {
+      "display": "2 portions",
+      "measurement": {
+        "quantity": {
+          "kind": "exact",
+          "value": {
+            "n": 2,
+            "d": 1
+          }
+        },
+        "unit": "portion",
+        "approximate": false
+      }
+    },
+    "equipment": [
+      "small saucepan"
+    ],
+    "ingredientGroups": [
+      {
+        "name": "Base",
+        "items": [
+          {
+            "id": "tomato",
+            "name": "tomatoes",
+            "display": "1 × 14.5 oz can tomatoes",
+            "measurement": {
+              "quantity": {
+                "kind": "exact",
+                "value": {
+                  "n": 1,
+                  "d": 1
+                }
+              },
+              "unit": "can",
+              "approximate": false
+            },
+            "optional": false,
+            "packageSize": {
+              "display": "14.5 oz",
+              "measurement": {
+                "quantity": {
+                  "kind": "exact",
+                  "value": {
+                    "n": 29,
+                    "d": 2
+                  }
+                },
+                "unit": "oz_mass",
+                "approximate": false
+              }
+            }
+          },
+          {
+            "id": "flour",
+            "name": "flour",
+            "display": "60 g flour",
+            "measurement": {
+              "quantity": {
+                "kind": "exact",
+                "value": {
+                  "n": 60,
+                  "d": 1
+                }
+              },
+              "unit": "g",
+              "approximate": true
+            },
+            "optional": false,
+            "originalDisplay": "½ US cup flour",
+            "conversionNote": "Approximate, approved for this fixture"
+          },
+          {
+            "id": "salt",
+            "name": "salt",
+            "display": "Salt to taste",
+            "measurement": {
+              "quantity": {
+                "kind": "qualitative",
+                "text": "to taste"
+              },
+              "approximate": false
+            },
+            "optional": false
+          },
+          {
+            "id": "oil",
+            "name": "oil",
+            "display": "1 tbsp oil (optional)",
+            "measurement": {
+              "quantity": {
+                "kind": "exact",
+                "value": {
+                  "n": 1,
+                  "d": 1
+                }
+              },
+              "unit": "tbsp_us",
+              "approximate": false
+            },
+            "optional": true,
+            "substitutions": [
+              {
+                "name": "butter",
+                "display": "1 tbsp butter",
+                "measurement": {
+                  "quantity": {
+                    "kind": "exact",
+                    "value": {
+                      "n": 1,
+                      "d": 1
+                    }
+                  },
+                  "unit": "tbsp_us",
+                  "approximate": false
+                }
+              }
+            ]
+          }
+        ]
+      }
+    ],
+    "instructionGroups": [
+      {
+        "name": "Cook",
+        "steps": [
+          {
+            "id": "s1",
+            "text": "Combine and heat.",
+            "ingredientIds": [
+              "tomato",
+              "flour",
+              "salt"
+            ],
+            "temperatures": [
+              {
+                "display": "200°F",
+                "scale": "F",
+                "kind": "other",
+                "min": 200
+              }
+            ]
+          }
+        ]
+      }
+    ],
+    "notes": [
+      {
+        "kind": "variation",
+        "text": "Oil is optional."
+      }
+    ]
+  }
+}

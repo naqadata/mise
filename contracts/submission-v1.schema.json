@@ -1,0 +1,26 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Mise submit request v1",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "submissionId": {
+      "type": "string",
+      "format": "uuid"
+    },
+    "duplicatePolicy": {
+      "enum": [
+        "review",
+        "allow_identical"
+      ]
+    },
+    "payload": {
+      "$ref": "#/$defs/payload"
+    }
+  },
+  "required": [
+    "submissionId",
+    "duplicatePolicy",
+    "payload"
+  ]
+}
