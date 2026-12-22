@@ -12,6 +12,7 @@ Commands are grouped by purpose in the Justfile. Run `just` to list them.
 | Build | `just build` | Build the React/Vite web assets. |
 | Local containers | `just compose-init`, `just compose-check`, `just compose-up`, `just compose-smoke`, `just compose-down` | Initialize ignored local paths, validate, and smoke the loopback-only Compose service. |
 | Production config | `just compose-prod-check` | Render the production overlay only; it does not deploy. |
+| Backup and recovery | `python -m mise_api.backup create|verify|restore` | Create immutable local SQLite snapshots, verify checksums, or restore after the API and importer have stopped. See [backup and restore](backup-restore.md). |
 
 Local tests use in-memory HTTP clients and checked-in sanitized fixtures. Bootstrap and health checks do not create a database. Compose paths are described in [local Compose](local-compose.md); the default published port is loopback-only. Do not change Malcolm or bind to a LAN/public interface before the paths and network choices are confirmed.
 

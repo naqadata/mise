@@ -57,7 +57,9 @@ def main() -> int:
     except ValueError:
         fail("published API port must bind to a specific IP address")
     if address.is_unspecified or not (address.is_loopback or address.is_private):
-        fail("published API port must bind to loopback or a specific private LAN address")
+        fail(
+            "published API port must bind to loopback or a specific private LAN address"
+        )
 
     mounts = {mount.get("target"): mount for mount in api.get("volumes", [])}
     for target in ("/var/lib/mise/db", "/var/lib/mise/data", "/var/lib/mise/backups"):
@@ -71,6 +73,12 @@ def main() -> int:
     origins = str(environment.get("MISE_ALLOWED_ORIGINS", "")).split(",")
     if not hosts or not origins or any("*" in item for item in hosts + origins):
         fail("Host and Origin configuration must use exact non-wildcard allowlists")
+    try:
+        retention = int(environment.get("MISE_BACKUP_RETENTION", 0))
+    except (TypeError, ValueError):
+        fail("backup retention must be an integer")
+    if retention < 1:
+        fail("backup retention must keep at least one complete snapshot")
     print(f"{sys.argv[1]} Compose configuration passed local boundary checks")
     return 0
 
