@@ -14,7 +14,7 @@ The original archive harness targeted the private disposable Site and wrote a SQ
 
 - Network access requires the explicit `--allow-disposable-site` flag and a URL on the single allowlisted disposable Site hostname. Redirects are rejected.
 - Tokens are read only from `MISE_POC_SIWC_TOKEN` and `MISE_POC_IMPORTER_TOKEN`; no token values are checked in or printed.
-- `MISE_POC_STATE_DB` must point outside this directory to an existing private data directory. No database is included.
+- `MISE_POC_STATE_DB` must point outside the entire repository to a database in an existing private (mode 0700) directory. No database is included.
 - Use only a newly approved disposable receipt. Historical receipts were acknowledged and cannot be reused as fresh queued test receipts.
 
 Do not run this against production or with real recipe data. `python poll.py --help` is safe and performs no network access. The ZIP itself is intentionally not tracked.

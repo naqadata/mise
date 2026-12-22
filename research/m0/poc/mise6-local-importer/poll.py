@@ -8,6 +8,7 @@ import json
 import os
 import re
 import sqlite3
+import stat
 import subprocess
 import sys
 import urllib.error
@@ -18,6 +19,7 @@ from urllib.parse import quote, urlparse
 from jsonschema import Draft202012Validator, FormatChecker
 
 BASE = Path(__file__).resolve().parent
+REPOSITORY_ROOT = BASE.parents[3]
 ALLOWED_HOST = "mise-recipe-poc.acutequail1024.chatgpt.site"
 RECEIPT_ID = re.compile(r"^[A-Za-z0-9_-]{1,128}$")
 SCHEMA = json.loads((BASE / "recipe.schema.json").read_text())
@@ -32,7 +34,14 @@ class NoRedirect(urllib.request.HTTPRedirectHandler):
 def configured_runtime() -> tuple[str, dict[str, str], Path]:
     site_url = os.environ.get("MISE_POC_SITE_URL", "").rstrip("/")
     parsed = urlparse(site_url)
-    if parsed.scheme != "https" or parsed.hostname != ALLOWED_HOST or parsed.path or parsed.query or parsed.fragment:
+    if (
+        parsed.scheme != "https"
+        or parsed.netloc != ALLOWED_HOST
+        or parsed.hostname != ALLOWED_HOST
+        or parsed.path
+        or parsed.query
+        or parsed.fragment
+    ):
         raise SystemExit(f"MISE_POC_SITE_URL must be an HTTPS URL on {ALLOWED_HOST}")
 
     siwc_token = os.environ.get("MISE_POC_SIWC_TOKEN", "")
@@ -45,10 +54,12 @@ def configured_runtime() -> tuple[str, dict[str, str], Path]:
         )
 
     state_db = Path(state_value).expanduser().resolve()
-    if BASE == state_db or BASE in state_db.parents:
-        raise SystemExit("MISE_POC_STATE_DB must be outside this source directory")
+    if REPOSITORY_ROOT == state_db or REPOSITORY_ROOT in state_db.parents:
+        raise SystemExit("MISE_POC_STATE_DB must be outside this repository")
     if not state_db.parent.is_dir():
         raise SystemExit("MISE_POC_STATE_DB parent directory must already exist")
+    if stat.S_IMODE(state_db.parent.stat().st_mode) & 0o077:
+        raise SystemExit("MISE_POC_STATE_DB parent directory must be private (mode 0700)")
 
     headers = {
         "OAI-Sites-Authorization": f"Bearer {siwc_token}",
