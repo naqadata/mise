@@ -37,6 +37,9 @@ jobs:
       - name: Run API and contract tests
         run: just test
 
+      - name: Build relay Worker
+        run: mise exec -- pnpm --filter @mise/relay build
+
       - name: Build frontend
         run: just build
 

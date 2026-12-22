@@ -17,3 +17,5 @@ dist/
 *.egg-info/
 *.tsbuildinfo
 .local/
+
+relay/validators.generated.cjs

@@ -1,19 +1,11 @@
 import { createHash } from 'node:crypto';
-import { readFile } from 'node:fs/promises';
-import Ajv2020 from 'ajv/dist/2020.js';
-import addFormats from 'ajv-formats';
+import validators from './validators.generated.cjs';
 import canonicalize from 'canonicalize';
 
 export const MAX_JSON_BYTES = 100 * 1024;
 export const MAX_JSON_DEPTH = 32;
-const MAX_SAFE_INTEGER = Number.MAX_SAFE_INTEGER;
-const schema = JSON.parse(await readFile(new URL('../contracts/recipe-v1.schema.json', import.meta.url)));
-const envelopeSchema = JSON.parse(await readFile(new URL('../contracts/submission-v1.schema.json', import.meta.url)));
-// The normative MISE-4 conditionals intentionally omit repeated type keywords.
-const ajv = new Ajv2020({ allErrors: true, strict: false });
-addFormats(ajv);
-const validateSchema = ajv.compile(schema);
-const validateEnvelopeSchema = ajv.compile(envelopeSchema);
+const validateSchema = validators.recipe;
+const validateEnvelopeSchema = validators.envelope;
 
 export class ContractError extends Error {}
 
@@ -104,7 +96,7 @@ function safeUrl(value, label) {
   if (parsed.protocol !== 'https:' || !parsed.hostname || parsed.username || parsed.password || value.includes('\\')) throw new ContractError(`${label} must be HTTPS without URL credentials`);
 }
 function schemaOrThrow(validate, value, label) {
-  if (!validate(value)) throw new ContractError(`${label}: ${ajv.errorsText(validate.errors, { separator: '; ' })}`);
+  if (!validate(value)) throw new ContractError(`${label}: ${'invalid contract'}`);
 }
 function checkTree(value, depth = 0) {
   if (depth > MAX_JSON_DEPTH) throw new ContractError('JSON nesting exceeds 32 levels');

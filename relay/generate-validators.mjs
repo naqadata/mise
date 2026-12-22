@@ -1,0 +1,10 @@
+import Ajv2020 from 'ajv/dist/2020.js';
+import standalone from 'ajv/dist/standalone/index.js';
+import addFormats from 'ajv-formats';
+import { writeFileSync } from 'node:fs';
+import recipe from '../contracts/recipe-v1.schema.json' with {type:'json'};
+import envelope from '../contracts/submission-v1.schema.json' with {type:'json'};
+const ajv = new Ajv2020({allErrors:true,strict:false,code:{source:true}});
+addFormats(ajv);
+ajv.addSchema(recipe,'recipe'); ajv.addSchema(envelope,'envelope');
+writeFileSync(new URL('./validators.generated.cjs',import.meta.url),standalone(ajv,{recipe:'recipe',envelope:'envelope'}));
