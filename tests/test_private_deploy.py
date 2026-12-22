@@ -25,7 +25,10 @@ def test_private_restore_stops_services_before_restore_and_restarts_after_succes
     )
     docker = tmp_path / "docker"
     log = tmp_path / "docker-calls"
-    docker.write_text('#!/bin/sh\nprintf "%s\\n" "$*" >> "$PRIVATE_TEST_LOG"\n')
+    docker.write_text(
+        '#!/bin/sh\nprintf "%s\\n" "$*" >> "$PRIVATE_TEST_LOG"\n'
+        'if [ "${PRIVATE_TEST_FAIL:-0}" = 1 ]; then case "$*" in *restore*) exit 23;; esac; fi\n'
+    )
     docker.chmod(0o755)
     env = {**os.environ, "PATH": f"{tmp_path}:{os.environ['PATH']}",
            "MISE_CONFIG_FILE": str(conf), "PRIVATE_TEST_LOG": str(log)}
@@ -41,3 +44,18 @@ def test_private_restore_stops_services_before_restore_and_restarts_after_succes
     assert "stop api importer" in calls[0]
     assert "run --rm --no-deps api python -m mise_api.backup restore --confirm-stopped snapshot-20261222T123456789012Z-12345678" in calls[1]
     assert "up -d --no-build --remove-orphans" in calls[2]
+    failed_log = tmp_path / "failed-restore-calls"
+    env["PRIVATE_TEST_LOG"] = str(failed_log)
+    env["PRIVATE_TEST_FAIL"] = "1"
+    result = subprocess.run(
+        ["sh", "scripts/private-deploy.sh", "restore-snapshot", "snapshot-20261222T123456789012Z-12345678"],
+        env=env,
+        check=False,
+        capture_output=True,
+        text=True,
+    )
+    assert result.returncode == 23
+    failed_calls = failed_log.read_text().splitlines()
+    assert len(failed_calls) == 2
+    assert "stop api importer" in failed_calls[0]
+    assert "restore --confirm-stopped" in failed_calls[1]
