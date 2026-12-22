@@ -1,6 +1,7 @@
 import { StrictMode, useEffect, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import './styles.css';
+import { ImportRecipe } from './ImportRecipe';
 
 type Health = { status: string; service: string };
 
@@ -58,7 +59,8 @@ function App() {
         </div>
         <span className="status-tag">{state.toUpperCase()}</span>
       </section>
-      <footer>Local access only · No recipe data is stored by this check</footer>
+      <ImportRecipe />
+      <footer>Local access only</footer>
     </main>
   );
 }
