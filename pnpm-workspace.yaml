@@ -1,4 +1,5 @@
 packages:
   - apps/*
+  - relay
 allowBuilds:
   esbuild: true

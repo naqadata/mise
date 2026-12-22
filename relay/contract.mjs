@@ -1,0 +1,183 @@
+import { createHash } from 'node:crypto';
+import { readFile } from 'node:fs/promises';
+import Ajv2020 from 'ajv/dist/2020.js';
+import addFormats from 'ajv-formats';
+import canonicalize from 'canonicalize';
+
+export const MAX_JSON_BYTES = 100 * 1024;
+export const MAX_JSON_DEPTH = 32;
+const MAX_SAFE_INTEGER = Number.MAX_SAFE_INTEGER;
+const schema = JSON.parse(await readFile(new URL('../contracts/recipe-v1.schema.json', import.meta.url)));
+const envelopeSchema = JSON.parse(await readFile(new URL('../contracts/submission-v1.schema.json', import.meta.url)));
+// The normative MISE-4 conditionals intentionally omit repeated type keywords.
+const ajv = new Ajv2020({ allErrors: true, strict: false });
+addFormats(ajv);
+const validateSchema = ajv.compile(schema);
+const validateEnvelopeSchema = ajv.compile(envelopeSchema);
+
+export class ContractError extends Error {}
+
+// Recursive descent retains JSON's exact shape while making duplicate member names observable.
+export function parseStrictJson(input) {
+  if (typeof input === 'string') {
+    for (let index = 0; index < input.length; index += 1) {
+      const unit = input.charCodeAt(index);
+      if (unit >= 0xd800 && unit <= 0xdbff) {
+        const next = input.charCodeAt(index + 1);
+        if (!Number.isInteger(next) || next < 0xdc00 || next > 0xdfff) throw new ContractError('invalid Unicode surrogate');
+        index += 1;
+      } else if (unit >= 0xdc00 && unit <= 0xdfff) throw new ContractError('invalid Unicode surrogate');
+    }
+  }
+  const bytes = Buffer.isBuffer(input) ? input : Buffer.from(input, 'utf8');
+  if (bytes.length > MAX_JSON_BYTES) throw new ContractError('JSON exceeds 100 KiB');
+  const source = new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+  let at = 0;
+  const ws = () => { while (/\s/.test(source[at] ?? '') && source[at] !== '') at += 1; };
+  function value(depth) {
+    ws();
+    if (depth > MAX_JSON_DEPTH) throw new ContractError('JSON nesting exceeds 32 levels');
+    const ch = source[at];
+    if (ch === '{') {
+      at += 1; ws(); const out = Object.create(null); const keys = new Set();
+      if (source[at] === '}') { at += 1; return out; }
+      while (true) {
+        ws(); if (source[at] !== '"') throw new ContractError('expected object key');
+        const key = string();
+        if (keys.has(key)) throw new ContractError(`duplicate JSON key: ${key}`);
+        keys.add(key); ws(); if (source[at++] !== ':') throw new ContractError('expected colon');
+        out[key] = value(depth + 1); ws();
+        const sep = source[at++]; if (sep === '}') return out; if (sep !== ',') throw new ContractError('expected object separator');
+      }
+    }
+    if (ch === '[') {
+      at += 1; ws(); const out = [];
+      if (source[at] === ']') { at += 1; return out; }
+      while (true) { out.push(value(depth + 1)); ws(); const sep = source[at++]; if (sep === ']') return out; if (sep !== ',') throw new ContractError('expected array separator'); }
+    }
+    if (ch === '"') return string();
+    for (const [literal, parsed] of [['true', true], ['false', false], ['null', null]]) {
+      if (source.startsWith(literal, at)) { at += literal.length; return parsed; }
+    }
+    const match = source.slice(at).match(/^-?(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][+-]?\d+)?/);
+    if (!match) throw new ContractError('invalid JSON value');
+    at += match[0].length; const number = Number(match[0]);
+    if (!Number.isFinite(number)) throw new ContractError('non-finite JSON number');
+    if (Number.isInteger(number) && !Number.isSafeInteger(number)) throw new ContractError('integer exceeds interoperable safe range');
+    return number;
+  }
+  function string() {
+    const start = at; at += 1; let escaped = false;
+    while (at < source.length) {
+      const code = source.charCodeAt(at); const ch = source[at++];
+      if (!escaped && ch === '"') {
+        const parsed = JSON.parse(source.slice(start, at));
+        for (let index = 0; index < parsed.length; index += 1) {
+          const unit = parsed.charCodeAt(index);
+          if (unit >= 0xd800 && unit <= 0xdbff) {
+            const next = parsed.charCodeAt(index + 1);
+            if (!Number.isInteger(next) || next < 0xdc00 || next > 0xdfff) throw new ContractError('invalid Unicode surrogate');
+            index += 1;
+          } else if (unit >= 0xdc00 && unit <= 0xdfff) throw new ContractError('invalid Unicode surrogate');
+        }
+        return parsed;
+      }
+      if (!escaped && code < 0x20) throw new ContractError('invalid JSON string');
+      if (!escaped && ch === '\\') escaped = true; else escaped = false;
+    }
+    throw new ContractError('unterminated JSON string');
+  }
+  const parsed = value(0); ws(); if (at !== source.length) throw new ContractError('trailing JSON data');
+  return parsed;
+}
+
+function rational(value) {
+  if (!Number.isSafeInteger(value.n) || !Number.isSafeInteger(value.d) || value.n <= 0 || value.d <= 0) throw new ContractError('rational bounds are invalid');
+  if (gcd(value.n, value.d) !== 1) throw new ContractError('rational must be reduced before approval');
+  return [BigInt(value.n), BigInt(value.d)];
+}
+function gcd(a, b) { while (b) [a, b] = [b, a % b]; return a; }
+function cmp(left, right) { const [a, b] = rational(left); const [c, d] = rational(right); const delta = a * d - c * b; return delta < 0n ? -1 : delta > 0n ? 1 : 0; }
+function walk(value, fn) { if (Array.isArray(value)) value.forEach((item) => walk(item, fn)); else if (value && typeof value === 'object') { fn(value); Object.values(value).forEach((item) => walk(item, fn)); } }
+function safeUrl(value, label) {
+  let parsed; try { parsed = new URL(value); } catch { throw new ContractError(`${label} is not a valid HTTPS URL`); }
+  if (parsed.protocol !== 'https:' || !parsed.hostname || parsed.username || parsed.password || value.includes('\\')) throw new ContractError(`${label} must be HTTPS without URL credentials`);
+}
+function schemaOrThrow(validate, value, label) {
+  if (!validate(value)) throw new ContractError(`${label}: ${ajv.errorsText(validate.errors, { separator: '; ' })}`);
+}
+function checkTree(value, depth = 0) {
+  if (depth > MAX_JSON_DEPTH) throw new ContractError('JSON nesting exceeds 32 levels');
+  if (typeof value === 'number' && (!Number.isFinite(value) || (Number.isInteger(value) && !Number.isSafeInteger(value)))) throw new ContractError('number is outside the interoperable safe range');
+  if (typeof value === 'string') {
+    for (let index = 0; index < value.length; index += 1) {
+      const unit = value.charCodeAt(index);
+      if (unit >= 0xd800 && unit <= 0xdbff) { const next = value.charCodeAt(index + 1); if (!Number.isInteger(next) || next < 0xdc00 || next > 0xdfff) throw new ContractError('invalid Unicode surrogate'); index += 1; }
+      else if (unit >= 0xdc00 && unit <= 0xdfff) throw new ContractError('invalid Unicode surrogate');
+    }
+  } else if (Array.isArray(value)) value.forEach((item) => checkTree(item, depth + 1));
+  else if (value && typeof value === 'object') Object.values(value).forEach((item) => checkTree(item, depth + 1));
+}
+
+export function normalizeRationals(payload) {
+  const result = structuredClone(payload);
+  walk(result, (item) => {
+    if (Object.keys(item).length === 2 && Object.hasOwn(item, 'n') && Object.hasOwn(item, 'd')) {
+      if (!Number.isSafeInteger(item.n) || !Number.isSafeInteger(item.d) || item.n <= 0 || item.d <= 0) throw new ContractError('rational bounds are invalid');
+      const factor = gcd(item.n, item.d); item.n /= factor; item.d /= factor;
+    }
+  });
+  return result;
+}
+
+export function validateRecipe(payload) {
+  checkTree(payload);
+  let encodedSize;
+  try { encodedSize = Buffer.byteLength(canonicalize(payload), 'utf8'); } catch { throw new ContractError('payload is not valid interoperable JSON'); }
+  if (encodedSize > MAX_JSON_BYTES) throw new ContractError('JSON exceeds 100 KiB');
+  schemaOrThrow(validateSchema, payload, 'schema');
+  const ingredients = payload.recipe.ingredientGroups.flatMap((group) => group.items);
+  const steps = payload.recipe.instructionGroups.flatMap((group) => group.steps);
+  if (ingredients.length > 500) throw new ContractError('recipe exceeds 500 aggregate ingredients');
+  if (steps.length > 500) throw new ContractError('recipe exceeds 500 aggregate steps');
+  const ingredientIds = ingredients.map((item) => item.id); const stepIds = steps.map((step) => step.id);
+  if (new Set(ingredientIds).size !== ingredientIds.length) throw new ContractError('ingredient IDs must be unique');
+  if (new Set(stepIds).size !== stepIds.length) throw new ContractError('step IDs must be unique');
+  walk(payload, (item) => { if (Object.keys(item).length === 2 && Object.hasOwn(item, 'n') && Object.hasOwn(item, 'd')) rational(item); });
+  for (const item of ingredients) {
+    const q = item.measurement.quantity;
+    if (q.kind === 'range' && cmp(q.min, q.max) > 0) throw new ContractError(`ingredient range is inverted: ${item.id}`);
+    const packageQ = item.packageSize?.measurement.quantity;
+    if (packageQ && !['exact', 'range'].includes(packageQ.kind)) throw new ContractError(`package size must be numeric: ${item.id}`);
+    if (packageQ?.kind === 'range' && cmp(packageQ.min, packageQ.max) > 0) throw new ContractError(`package size range is inverted: ${item.id}`);
+  }
+  for (const step of steps) {
+    const refs = step.ingredientIds ?? [];
+    if (new Set(refs).size !== refs.length || refs.some((id) => !ingredientIds.includes(id))) throw new ContractError(`step ingredient references must be unique and resolve: ${step.id}`);
+    if (step.duration?.maxSeconds !== undefined && step.duration.minSeconds > step.duration.maxSeconds) throw new ContractError(`duration range is inverted: ${step.id}`);
+    for (const temp of step.temperatures ?? []) if (temp.max !== undefined && temp.min > temp.max) throw new ContractError(`temperature range is inverted: ${step.id}`);
+  }
+  if (payload.provenance.sourceUrl !== undefined) safeUrl(payload.provenance.sourceUrl, 'source URL');
+  for (const photo of payload.recipe.photos ?? []) {
+    if (photo.kind === 'external_url') safeUrl(photo.reference, 'photo URL');
+    else if (/^(?:file:|\/|\\\\|[A-Za-z]:[\\/])/i.test(photo.reference)) throw new ContractError('asset references must be opaque IDs, not paths');
+  }
+  return payload;
+}
+
+export function validateEnvelope(envelope) {
+  let encodedSize;
+  try { encodedSize = Buffer.byteLength(canonicalize(envelope), 'utf8'); } catch { throw new ContractError('envelope is not valid interoperable JSON'); }
+  if (encodedSize > MAX_JSON_BYTES) throw new ContractError('JSON exceeds 100 KiB');
+  schemaOrThrow(validateEnvelopeSchema, envelope, 'envelope');
+  if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(envelope.submissionId)) throw new ContractError('submissionId must be a canonical UUID');
+  validateRecipe(envelope.payload);
+  return envelope;
+}
+
+export function canonicalDigest(payload) {
+  validateRecipe(payload);
+  const canonical = canonicalize(payload);
+  if (canonical === undefined) throw new ContractError('payload cannot be canonicalized');
+  return createHash('sha256').update(canonical, 'utf8').digest('hex');
+}

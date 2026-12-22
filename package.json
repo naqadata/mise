@@ -8,6 +8,7 @@
   },
   "scripts": {
     "build": "pnpm --filter @mise/web build",
-    "dev": "pnpm --filter @mise/web dev"
+    "dev": "pnpm --filter @mise/web dev",
+    "test:contract": "pnpm --filter @mise/relay test"
   }
 }

@@ -1,0 +1,17 @@
+{
+  "submissionId": "d748fd8c-65cc-4a09-8951-9f01a0bca983",
+  "duplicatePolicy": "review",
+  "payload": {
+    "schemaVersion": 1,
+    "provenance": {"source": "manual"},
+    "recipe": {
+      "title": "Fixture: spiced tomato dip",
+      "ingredientGroups": [{"items": [{
+        "id": "tomato", "name": "tomatoes", "display": "1 can tomatoes",
+        "measurement": {"quantity": {"kind": "exact", "value": {"n": 1, "d": 1}}, "unit": "can", "approximate": false},
+        "optional": false
+      }]}],
+      "instructionGroups": [{"steps": [{"id": "s1", "text": "Combine and heat.", "ingredientIds": ["tomato"]}]}]
+    }
+  }
+}
