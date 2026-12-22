@@ -9,6 +9,7 @@ from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
+
 def _default_static_dir() -> Path:
     for parent in Path(__file__).resolve().parents:
         if (parent / "apps" / "web").is_dir():

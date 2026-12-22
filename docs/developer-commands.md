@@ -8,8 +8,15 @@ Commands are grouped by purpose in the Justfile. Run `just` to list them.
 | API | `just api` | Run FastAPI on loopback port 8000. |
 | Web | `just web` | Run Vite on loopback port 5173. |
 | Validation | `just test` | Run API and contract tests using temporary test state. |
+| Validation | `just lint`, `just typecheck` | Check Python style with the pinned Ruff version and typecheck the web workspace. |
 | Build | `just build` | Build the React/Vite web assets. |
 | Local containers | `just compose-init`, `just compose-check`, `just compose-up`, `just compose-smoke`, `just compose-down` | Initialize ignored local paths, validate, and smoke the loopback-only Compose service. |
 | Production config | `just compose-prod-check` | Render the production overlay only; it does not deploy. |
 
 Local tests use in-memory HTTP clients and checked-in sanitized fixtures. Bootstrap and health checks do not create a database. Compose paths are described in [local Compose](local-compose.md); the default published port is loopback-only. Do not change Malcolm or bind to a LAN/public interface before the paths and network choices are confirmed.
+
+## Pull request gates
+
+The `CI / quality` check runs on every pull request and on pushes to `main`. Its checks use the same `just` commands as local development: `just bootstrap`, `just lint`, `just typecheck`, `just test`, `just build`, `just compose-check`, `just compose-prod-check`, and `just compose-smoke`. A failed command fails the job and the check; the compose project is stopped even after an earlier step fails. The API tests include rejected Host and unsafe mutation Origin cases, so the test job fails if those boundaries regress.
+
+CI uses only public source and pinned project dependencies. It has read-only repository permissions, needs no repository secrets, and has no deployment or publish step. The Compose smoke test uses disposable synthetic state on the GitHub-hosted runner. Configure `CI / quality` as a required check in repository branch protection if merge blocking is desired; workflow files cannot enable that repository setting.
