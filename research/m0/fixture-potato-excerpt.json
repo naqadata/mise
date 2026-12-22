@@ -1,0 +1,92 @@
+{
+  "schemaVersion": 1,
+  "provenance": {
+    "source": "chatgpt",
+    "sourceTitle": "Roasted baby potatoes"
+  },
+  "recipe": {
+    "title": "Roasted baby potatoes",
+    "ingredientGroups": [
+      {
+        "items": [
+          {
+            "id": "potatoes",
+            "name": "baby potatoes",
+            "display": "500 g baby potatoes, whole, up to 1 inch",
+            "measurement": {
+              "quantity": {
+                "kind": "exact",
+                "value": {
+                  "n": 500,
+                  "d": 1
+                }
+              },
+              "unit": "g",
+              "approximate": false
+            },
+            "preparation": "Keep whole",
+            "optional": false
+          },
+          {
+            "id": "oil",
+            "name": "oil",
+            "display": "2 tbsp oil",
+            "measurement": {
+              "quantity": {
+                "kind": "exact",
+                "value": {
+                  "n": 2,
+                  "d": 1
+                }
+              },
+              "unit": "tbsp_us",
+              "approximate": false
+            },
+            "optional": false
+          }
+        ]
+      }
+    ],
+    "instructionGroups": [
+      {
+        "steps": [
+          {
+            "id": "s1",
+            "text": "Oil and season up to 15–20 min early if desired; leave uncovered at room temperature and retoss before roasting.",
+            "ingredientIds": [
+              "oil",
+              "potatoes"
+            ]
+          },
+          {
+            "id": "s2",
+            "text": "Roast at 425°F (400°F convection) for 30–35 min; check at 25 min.",
+            "duration": {
+              "display": "30–35 min",
+              "minSeconds": 1800,
+              "maxSeconds": 2100
+            },
+            "temperatures": [
+              {
+                "kind": "oven",
+                "display": "425°F conventional",
+                "scale": "F",
+                "min": 425
+              },
+              {
+                "kind": "oven",
+                "display": "400°F convection",
+                "scale": "F",
+                "min": 400
+              }
+            ]
+          },
+          {
+            "id": "s3",
+            "text": "If using fresh garlic or butter, add after roasting."
+          }
+        ]
+      }
+    ]
+  }
+}
