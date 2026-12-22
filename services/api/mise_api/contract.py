@@ -85,7 +85,7 @@ def parse_json(data: bytes | str) -> Any:
             object_pairs_hook=_object_without_duplicate_keys,
             parse_constant=_reject_constant,
         )
-    except (UnicodeDecodeError, json.JSONDecodeError) as error:
+    except (UnicodeDecodeError, json.JSONDecodeError, RecursionError) as error:
         raise ContractError("invalid UTF-8 JSON") from error
     _check_tree(value)
     return value

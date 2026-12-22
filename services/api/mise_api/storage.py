@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import sqlite3
+import unicodedata
 import uuid
 from collections.abc import Iterator
 from contextlib import contextmanager
@@ -13,7 +14,7 @@ from pathlib import Path
 from .backup import assert_writes_enabled, operation_lock
 from .contract import canonical_digest, validate_recipe
 
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
 MIN_SQLITE_VERSION = (3, 50, 4)
 BUSY_TIMEOUT_MS = 5000
 
@@ -23,6 +24,10 @@ class StorageError(RuntimeError):
 
 
 class ConflictError(StorageError):
+    pass
+
+
+class NotFoundError(StorageError):
     pass
 
 
@@ -56,7 +61,32 @@ MIGRATIONS = {
         )""",
         "CREATE INDEX receipts_fingerprint ON import_receipts(fingerprint)",
     ),
+    2: (
+        """CREATE TABLE recipe_metadata (
+            recipe_id TEXT PRIMARY KEY REFERENCES recipes(id) ON DELETE CASCADE,
+            title TEXT NOT NULL, category TEXT, cuisine TEXT, tags TEXT NOT NULL
+        )""",
+        "CREATE INDEX recipe_metadata_title ON recipe_metadata(title)",
+        "CREATE INDEX recipe_metadata_category ON recipe_metadata(category)",
+        "CREATE INDEX recipe_metadata_cuisine ON recipe_metadata(cuisine)",
+    ),
 }
+
+
+def _normalized(value: str) -> str:
+    return " ".join(unicodedata.normalize("NFKC", value).casefold().split())
+
+
+def _save_metadata(connection: sqlite3.Connection, recipe_id: str, payload: dict) -> None:
+    recipe = payload["recipe"]
+    connection.execute(
+        "INSERT OR REPLACE INTO recipe_metadata (recipe_id, title, category, cuisine, tags) "
+        "VALUES (?, ?, ?, ?, ?)",
+        (recipe_id, _normalized(recipe["title"]),
+         _normalized(recipe["category"]) if "category" in recipe else None,
+         _normalized(recipe["cuisine"]) if "cuisine" in recipe else None,
+         json.dumps(sorted({_normalized(tag) for tag in recipe.get("tags", [])}), ensure_ascii=False)),
+    )
 
 
 class RecipeStore:
@@ -78,6 +108,9 @@ class RecipeStore:
                 for target in range(version + 1, SCHEMA_VERSION + 1):
                     for statement in MIGRATIONS[target]:
                         connection.execute(statement)
+                    if target == 2:
+                        for row in connection.execute("SELECT id, payload FROM recipes"):
+                            _save_metadata(connection, row["id"], json.loads(row["payload"]))
                     connection.execute(f"PRAGMA user_version={target}")
                 connection.commit()
             except BaseException:
@@ -113,6 +146,7 @@ class RecipeStore:
                 "INSERT INTO recipes VALUES (?, 1, ?, ?, ?, ?)",
                 (recipe_id, timestamp, timestamp, encoded, fingerprint),
             )
+            _save_metadata(connection, recipe_id, payload)
         return recipe_id
 
     def get(self, recipe_id: str) -> dict | None:
@@ -138,5 +172,31 @@ class RecipeStore:
                 (encoded, fingerprint, _now(), recipe_id, revision),
             )
             if result.rowcount != 1:
-                raise ConflictError("recipe is missing or revision has changed")
+                self._raise_missing_or_conflict(connection, recipe_id)
+            _save_metadata(connection, recipe_id, payload)
         return revision + 1
+
+    @staticmethod
+    def _raise_missing_or_conflict(connection: sqlite3.Connection, recipe_id: str) -> None:
+        if connection.execute("SELECT 1 FROM recipes WHERE id=?", (recipe_id,)).fetchone() is None:
+            raise NotFoundError("recipe not found")
+        raise ConflictError("recipe revision has changed")
+
+    def delete(self, recipe_id: str, revision: int) -> None:
+        with self.write() as connection:
+            result = connection.execute(
+                "DELETE FROM recipes WHERE id=? AND revision=?", (recipe_id, revision)
+            )
+            if result.rowcount != 1:
+                self._raise_missing_or_conflict(connection, recipe_id)
+
+    def list(self, limit: int, offset: int) -> list[dict]:
+        connection = _connect(self.path)
+        try:
+            rows = connection.execute(
+                "SELECT id, revision, created_at, updated_at, payload FROM recipes "
+                "ORDER BY created_at, id LIMIT ? OFFSET ?", (limit, offset)
+            ).fetchall()
+            return [{**dict(row), "payload": json.loads(row["payload"])} for row in rows]
+        finally:
+            connection.close()

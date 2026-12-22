@@ -6,4 +6,4 @@ Validated v1 recipe documents are stored as JSON, retaining ordered groups, quan
 
 Writers acquire the same operation lock used by backup and restore, check the interrupted-restore marker, and use an immediate transaction. Each connection enables foreign keys and has a five-second SQLite busy timeout. Updates compare the expected revision atomically. The raw `write()` transaction is intended for composing later import operations; callers must validate data and use parameterized SQL. Restore still requires all application processes to be stopped, as described in [backup and restore](backup-restore.md).
 
-The persistence API does not yet expose network endpoints or initialize a live database at application startup. The next issue will integrate it with the recipe API. Automated tests use synthetic contract fixtures and temporary databases, including a backup and restore of this schema.
+The API initializes storage at startup and exposes the operations described in [recipe API](recipe-api.md). Automated tests use synthetic contract fixtures and temporary databases, including a backup and restore of this schema.

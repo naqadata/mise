@@ -1,0 +1,9 @@
+# Recipe API
+
+The local API starts the SQLite store and applies migrations at startup. Set `MISE_DATABASE_PATH` to the intended local database file; it defaults to `.local/db/mise.sqlite3`. API responses use `Cache-Control: no-store`. The existing exact Host and same-origin checks apply to all mutations. This service is intended for the configured local network, not public exposure.
+
+All recipe payloads are the validated portable v1 JSON document described in [the contract](../contracts/README.md). `POST /api/recipes` accepts one document (maximum 100 KiB), returning `201`, the new ID, revision 1, `Location`, and an `ETag`. `GET /api/recipes` returns full records in creation order, using `limit` (1–100, default 25) and `offset` (0–10000). `GET /api/recipes/{id}` returns one record and its revision as an `ETag`. `GET /api/recipes/{id}/export` downloads the portable v1 document, without database identifiers or receipt history.
+
+Use `PUT /api/recipes/{id}` with a complete v1 document and the current `If-Match` header (for example `"1"`). A successful update returns 204 and the new `ETag`. `DELETE` requires the same header and returns 204. A missing header returns 428; a stale revision returns 409; a missing recipe returns 404. Delete preserves import receipts with their recipe reference cleared. Invalid documents return 422, excessive bodies 413, unsupported content types 415, and unavailable storage 503. Browser mutation requests must include the configured same-origin `Origin` header.
+
+Search-ready title, category, cuisine, and tags are normalized with Unicode NFKC, case folding, and whitespace normalization; the original recipe stays intact. This issue does not expose search or a cookbook interface. Exports preserve the JSON data semantically, including ordered arrays and original quantity displays; they do not preserve source whitespace or key ordering.
