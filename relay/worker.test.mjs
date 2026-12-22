@@ -77,3 +77,84 @@ test('queue survives database restart and concurrent replay remains unique',asyn
   const poll=await worker.fetch(request('/api/importer/pending','GET',undefined,{'x-mise-importer-token':token}),env); assert.equal((await poll.json()).items.length,1); DB.sql.close();
  } finally { rmSync(dir,{recursive:true,force:true}); }
 });
+
+test('MCP transport accepts a near-limit envelope and rejects an oversized envelope',async()=>{
+ const env={DB:database(),OWNER_ID:'owner',IMPORTER_TOKEN:token};
+ const envelope=structuredClone(fixture);
+ envelope.payload.recipe.notes=Array.from({length:25},()=>({kind:'tip',text:'x'.repeat(4000)}));
+ const base=Buffer.byteLength(JSON.stringify(envelope));
+ envelope.payload.recipe.notes.push({kind:'tip',text:'x'});
+ const overhead=Buffer.byteLength(JSON.stringify(envelope))-base-1;
+ envelope.payload.recipe.notes.at(-1).text='x'.repeat(100*1024-1-base-overhead);
+ assert.equal(Buffer.byteLength(JSON.stringify(envelope)),100*1024-1);
+ const wrapped=JSON.stringify({jsonrpc:'2.0',id:1,method:'tools/call',params:{name:'submit',arguments:envelope}});
+ assert.ok(Buffer.byteLength(wrapped)>100*1024);
+ const accepted=await rpc(env,'submit',envelope);
+ assert.equal(JSON.parse(accepted.body.result.content[0].text).state,'queued');
+ envelope.submissionId='123e4567-e89b-42d3-a456-426614174003';
+ envelope.payload.recipe.notes.at(-1).text+='xx';
+ assert.ok(Buffer.byteLength(JSON.stringify(envelope))>100*1024);
+ assert.equal(JSON.parse((await rpc(env,'submit',envelope)).body.result.content[0].text).error,'invalid submission');
+});
+
+test('concurrent distinct submissions compete for the final pending slot',async()=>{
+ const DB=database(),env={DB,OWNER_ID:'owner',IMPORTER_TOKEN:token};
+ const insert=DB.sql.prepare('INSERT INTO submissions VALUES (?,?,?,?,?,?,?,?)');
+ for(let i=0;i<499;i++) insert.run(`pending-${i}`,'d','review','{}',2,1,null,null);
+ const a=structuredClone(fixture),b=structuredClone(fixture);
+ a.submissionId='123e4567-e89b-42d3-a456-426614174004';
+ b.submissionId='123e4567-e89b-42d3-a456-426614174005';
+ const results=await Promise.all([rpc(env,'submit',a),rpc(env,'submit',b)]);
+ const values=results.map(r=>JSON.parse(r.body.result.content[0].text));
+ assert.equal(values.filter(v=>v.state==='queued').length,1);
+ assert.equal(values.filter(v=>v.error==='capacity').length,1);
+ assert.equal(DB.sql.prepare('SELECT count(*) AS n FROM submissions WHERE terminal_at IS NULL').get().n,500);
+});
+
+test('expired receipt is invisible and its ID can be reused',async()=>{
+ const DB=database(),env={DB,OWNER_ID:'owner',IMPORTER_TOKEN:token}, machine={'content-type':'application/json','x-mise-importer-token':token};
+ const receipt=JSON.parse((await rpc(env,'submit',fixture)).body.result.content[0].text);
+ assert.equal((await worker.fetch(request('/api/importer/ack','POST',{id:receipt.id,digest:receipt.digest,outcome:'imported'},machine),env)).status,200);
+ DB.sql.prepare('UPDATE submissions SET terminal_at=? WHERE id=?').run(Math.floor(Date.now()/1000)-30*86400,receipt.id);
+ assert.equal(JSON.parse((await rpc(env,'receipt_status',{id:receipt.id})).body.result.content[0].text).error,'not found');
+ const revised=structuredClone(fixture); revised.duplicatePolicy=fixture.duplicatePolicy==='review'?'allow_identical':'review';
+ assert.equal(JSON.parse((await rpc(env,'submit',revised)).body.result.content[0].text).state,'queued');
+});
+
+test('stale warning and polling order are deterministic',async()=>{
+ const DB=database(),env={DB,OWNER_ID:'owner',IMPORTER_TOKEN:token};
+ const receipt=JSON.parse((await rpc(env,'submit',fixture)).body.result.content[0].text);
+ const current=Math.floor(Date.now()/1000);
+ assert.equal(JSON.parse((await rpc(env,'receipt_status',{id:receipt.id})).body.result.content[0].text).stale,false);
+ DB.sql.prepare('UPDATE submissions SET created=? WHERE id=?').run(current-7*86400,receipt.id);
+ assert.equal(JSON.parse((await rpc(env,'receipt_status',{id:receipt.id})).body.result.content[0].text).stale,true);
+ const insert=DB.sql.prepare('INSERT INTO submissions VALUES (?,?,?,?,?,?,?,?)');
+ insert.run('order-b','d','review','{}',2,1,null,null);
+ insert.run('order-a','d','review','{}',2,1,null,null);
+ const res=await worker.fetch(request('/api/importer/pending','GET',undefined,{'x-mise-importer-token':token}),env);
+ assert.deepEqual((await res.json()).items.map(v=>v.id),['order-a','order-b',receipt.id]);
+});
+
+test('terminal acknowledgements conflict if outcome or digest changes',async()=>{
+ const env={DB:database(),OWNER_ID:'owner',IMPORTER_TOKEN:token}, machine={'content-type':'application/json','x-mise-importer-token':token};
+ const receipt=JSON.parse((await rpc(env,'submit',fixture)).body.result.content[0].text);
+ const ack={id:receipt.id,digest:receipt.digest,outcome:'imported'};
+ assert.equal((await worker.fetch(request('/api/importer/ack','POST',ack,machine),env)).status,200);
+ assert.equal((await worker.fetch(request('/api/importer/ack','POST',{...ack,outcome:'review'},machine),env)).status,409);
+ assert.equal((await worker.fetch(request('/api/importer/ack','POST',{...ack,digest:'b'.repeat(64)},machine),env)).status,409);
+});
+
+test('malformed and oversized MCP and acknowledgement requests are rejected',async()=>{
+ const env={DB:database(),OWNER_ID:'owner',IMPORTER_TOKEN:token};
+ const machine={'content-type':'application/json','x-mise-importer-token':token};
+ for (const [path,auth,raw] of [
+  ['/mcp',headers,'{"jsonrpc":"2.0","jsonrpc":"2.0"}'],
+  ['/mcp',headers,' '.repeat(256*1024+1)],
+  ['/api/importer/ack',machine,'{"id":'],
+  ['/api/importer/ack',machine,' '.repeat(4097)],
+ ]) {
+  const res=await worker.fetch(new Request(`https://example.test${path}`,{method:'POST',headers:auth,body:raw}),env);
+  assert.equal(res.status,400); assert.equal(res.headers.get('cache-control'),'no-store');
+ }
+ assert.equal(env.DB.sql.prepare('SELECT count(*) AS n FROM submissions').get().n,0);
+});

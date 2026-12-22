@@ -10,7 +10,8 @@ const validateEnvelopeSchema = validators.envelope;
 export class ContractError extends Error {}
 
 // Recursive descent retains JSON's exact shape while making duplicate member names observable.
-export function parseStrictJson(input) {
+export function parseStrictJson(input, maxBytes = MAX_JSON_BYTES) {
+  if (!Number.isSafeInteger(maxBytes) || maxBytes < 1) throw new ContractError('invalid JSON byte limit');
   if (typeof input === 'string') {
     for (let index = 0; index < input.length; index += 1) {
       const unit = input.charCodeAt(index);
@@ -22,7 +23,7 @@ export function parseStrictJson(input) {
     }
   }
   const bytes = Buffer.isBuffer(input) ? input : Buffer.from(input, 'utf8');
-  if (bytes.length > MAX_JSON_BYTES) throw new ContractError('JSON exceeds 100 KiB');
+  if (bytes.length > maxBytes) throw new ContractError(maxBytes === MAX_JSON_BYTES ? 'JSON exceeds 100 KiB' : 'JSON exceeds byte limit');
   const source = new TextDecoder('utf-8', { fatal: true }).decode(bytes);
   let at = 0;
   const ws = () => { while (/\s/.test(source[at] ?? '') && source[at] !== '') at += 1; };

@@ -4,6 +4,7 @@ import { parseStrictJson, validateEnvelope, canonicalDigest, MAX_JSON_BYTES } fr
 
 const CAP_COUNT = 500, CAP_BYTES = 32 * 1024 * 1024, CAP_RECORDS = 10000;
 const RETENTION = 30 * 86400, STALE = 7 * 86400, PAGE = 10;
+const MCP_TRANSPORT_BYTES = 256 * 1024;
 const json = (data, status = 200) => new Response(JSON.stringify(data), { status, headers: { 'content-type': 'application/json', 'cache-control': 'no-store', 'x-content-type-options': 'nosniff' } });
 const now = () => Math.floor(Date.now() / 1000);
 const digestPattern = /^[0-9a-f]{64}$/;
@@ -16,7 +17,7 @@ async function body(req, limit = MAX_JSON_BYTES) {
   const reader = req.body.getReader(); let chunks = [], total = 0;
   for (;;) { const { value, done } = await reader.read(); if (done) break; total += value.length; if (total > limit) { await reader.cancel(); throw new Error('body too large'); } chunks.push(value); }
   const bytes = new Uint8Array(total); let offset = 0; for (const chunk of chunks) { bytes.set(chunk, offset); offset += chunk.length; }
-  return parseStrictJson(Buffer.from(bytes));
+  return parseStrictJson(Buffer.from(bytes), limit);
 }
 function owner(req, env) { const id = req.headers.get('oai-authenticated-user-id'); return Boolean(env.OWNER_ID && id && id === env.OWNER_ID); }
 function machine(req, env) {
@@ -52,7 +53,7 @@ async function submit(db, envelope) {
 async function mcp(req, env) {
   if (!owner(req, env)) return json({error:'unauthorized'},403);
   if (!await rate(env.DB, 'owner')) return json({error:'rate limited'},429);
-  let rpc; try { rpc = await body(req); } catch { return json({error:'invalid request'},400); }
+  let rpc; try { rpc = await body(req, MCP_TRANSPORT_BYTES); } catch { return json({error:'invalid request'},400); }
   if (!rpc || rpc.jsonrpc !== '2.0' || !['string','number'].includes(typeof rpc.id)) return json({error:'invalid request'},400);
   let result;
   if (rpc.method === 'server/discover') result = {supportedVersions:['2026-07-28'],capabilities:{tools:{}}};

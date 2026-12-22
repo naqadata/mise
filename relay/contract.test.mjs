@@ -66,6 +66,14 @@ test('enforces UTF-8 byte and depth bounds', () => {
   assert.throws(() => parseStrictJson(`${'['.repeat(33)}0${']'.repeat(33)}`), /nesting/);
 });
 
+test('a larger transport limit preserves strict parsing and default limits', () => {
+  const input = `"${'x'.repeat(100 * 1024)}"`;
+  assert.throws(() => parseStrictJson(input), /100 KiB/);
+  assert.equal(parseStrictJson(input, 256 * 1024).length, 100 * 1024);
+  assert.throws(() => parseStrictJson('{"a":1,"a":2}', 256 * 1024), /duplicate/);
+  assert.throws(() => parseStrictJson(`${'['.repeat(33)}0${']'.repeat(33)}`, 256 * 1024), /nesting/);
+});
+
 for (const [collection, field] of [['ingredientGroups', 'items'], ['instructionGroups', 'steps']]) test(`enforces aggregate ${collection} bound`, () => {
   const candidate = structuredClone(fixture); const example = collection === 'ingredientGroups'
     ? { id: 'i', name: 'x', display: '1 x', measurement: { quantity: { kind: 'exact', value: { n: 1, d: 1 } }, unit: 'item', approximate: false }, optional: false }
