@@ -1,0 +1,43 @@
+from __future__ import annotations
+
+import os
+import subprocess
+from pathlib import Path
+
+
+def test_private_restore_stops_services_before_restore_and_restarts_after_success(tmp_path: Path) -> None:
+    names = ("db", "assets", "snapshots", "secrets")
+    paths = {name: tmp_path / name for name in names}
+    for path in paths.values():
+        path.mkdir()
+    for name in ("siwc", "importer-token"):
+        (paths["secrets"] / name).write_text("synthetic")
+    conf = tmp_path / "private.env"
+    conf.write_text(
+        "MISE_PROJECT_NAME=mise-test\nMISE_IMAGE=mise:test\n"
+        "MISE_UID=10001\nMISE_GID=10001\nMISE_BIND_ADDRESS=192.168.10.2\n"
+        "MISE_HTTP_PORT=8080\nMISE_HOSTNAME=mise.home.arpa\n"
+        "MISE_ALLOWED_HOSTS=mise.home.arpa,192.168.10.2\n"
+        "MISE_ALLOWED_ORIGINS=http://mise.home.arpa:8080\n"
+        "MISE_RELAY_ORIGIN=https://relay.example.invalid\nMISE_BACKUP_RETENTION=30\n"
+        f"MISE_DB_HOST_DIR={paths['db']}\nMISE_DATA_HOST_DIR={paths['assets']}\n"
+        f"MISE_BACKUP_HOST_DIR={paths['snapshots']}\nMISE_SECRET_HOST_DIR={paths['secrets']}\n"
+    )
+    docker = tmp_path / "docker"
+    log = tmp_path / "docker-calls"
+    docker.write_text('#!/bin/sh\nprintf "%s\\n" "$*" >> "$PRIVATE_TEST_LOG"\n')
+    docker.chmod(0o755)
+    env = {**os.environ, "PATH": f"{tmp_path}:{os.environ['PATH']}",
+           "MISE_CONFIG_FILE": str(conf), "PRIVATE_TEST_LOG": str(log)}
+    subprocess.run(
+        ["sh", "scripts/private-deploy.sh", "restore-snapshot", "snapshot-20261222T123456789012Z-12345678"],
+        env=env,
+        check=True,
+        capture_output=True,
+        text=True,
+    )
+    calls = log.read_text().splitlines()
+    assert len(calls) == 3
+    assert "stop api importer" in calls[0]
+    assert "run --rm --no-deps api python -m mise_api.backup restore --confirm-stopped snapshot-20261222T123456789012Z-12345678" in calls[1]
+    assert "up -d --no-build --remove-orphans" in calls[2]

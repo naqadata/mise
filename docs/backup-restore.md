@@ -1,6 +1,6 @@
-# Local database backup and restore baseline
+# Database backup and restore
 
-This baseline is local and synthetic. It does not provision a remote backup target or copy media. Confirm the destination and its data-loss risk with Paul before any deployment or scheduled backup is enabled.
+This describes the portable local backup format and operator commands. Production snapshot and rsnapshot paths remain host-local and outside the repository. Snapshots contain SQLite and an asset inventory, not asset bytes.
 
 ## Snapshot contents and consistency
 
@@ -10,11 +10,11 @@ Each snapshot is first built in a private staging directory on the backup target
 
 The versioned asset manifest records each relative path, size, and SHA-256 digest under `MISE_DATA_DIR`. It does not copy media bytes. This lets a later media store check an immutable backup inventory against the original files without putting large media blobs in the database backup. Missing media remains a restore limitation until media storage is separately designed.
 
-Backup, restore, and importer writes share an OS-level operation lock next to the SQLite database. Importers must acquire `operation_lock(database_path)` and call `assert_writes_enabled(database_path)` before changing SQLite or asset files. Recipe storage uses this lock for migrations and writes; no importer currently exists. Restore also leaves a durable marker if interrupted so a future importer fails closed until an operator has inspected the database and explicitly cleared the marker.
+Backup, restore, and importer writes share an OS-level operation lock next to the SQLite database. Importers acquire `operation_lock(database_path)` and call `assert_writes_enabled(database_path)` before changing SQLite or asset files. Recipe storage uses this lock for migrations and writes. Restore also leaves a durable marker if interrupted so the importer fails closed until an operator has inspected the database and explicitly cleared the marker.
 
-## Local commands
+## Operator commands
 
-Use the isolated Compose paths from [local Compose](local-compose.md). The backup root defaults to `.local/backups`; retention defaults to 30 snapshots and can be set with `MISE_BACKUP_RETENTION`. The current default local `.local/db/mise.sqlite3` is not created by the scaffold, so a backup command reports a failure until a database exists. No command below has been run against a real database or deployment target.
+For local development, use the isolated Compose paths from [local Compose](local-compose.md). The private host operator uses the `just private-*` commands in [private operations](private-operations.md), with host-local backup paths and retention. Always verify a snapshot before restore. The restore command stops the API and importer first and leaves them stopped if restore fails.
 
 With the Compose image built (`just compose-up`), create and verify a snapshot:
 
@@ -33,6 +33,6 @@ docker compose -f compose.yaml -f compose.dev.yaml start api
 
 The CLI verifies snapshot checksums and both SQLite checks before replacement. It creates a restored SQLite file with the online backup API and atomically replaces the configured database path. The asset manifest is retained in the snapshot; the command does not recreate missing or changed media.
 
-## Recovery objective and open deployment decision
+## Recovery objective and evidence
 
-Proposed M1 objectives are RPO 24 hours and RTO 1 hour. They remain proposals until a backup target, backup frequency, retention risk, and operator access are confirmed. The real restore drill is deferred to final M1 acceptance; the current automated restore test uses a temporary synthetic database and a temporary asset file. Before deployment, confirm the target path, filesystem durability, available capacity, retention, and how the target is protected from host loss. A local directory on the same device does not protect against device failure.
+The accepted M1 targets are RPO 24 hours and RTO 1 hour, subject to recovery validation. A restore drill verified an empty database copied to the same-host RAID and restored into isolated writable staging with the importer paused; SQLite integrity and foreign-key checks passed. The automated restore test also uses a temporary synthetic database and asset file. This does not yet prove a populated end-to-end restore, scheduled rsnapshot execution, clean-host recovery or measured RPO/RTO. The RAID remains on the same host and is vulnerable to complete host loss.

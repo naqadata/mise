@@ -20,5 +20,11 @@ case "${1:-}" in
   status) compose ps ;;
   snapshot) compose run --rm --no-deps api python -m mise_api.backup create ;;
   verify-snapshot) test "$#" -eq 2 || { echo 'snapshot ID required' >&2; exit 1; }; compose run --rm --no-deps api python -m mise_api.backup verify "$2" ;;
-  *) echo 'usage: private-deploy.sh init|validate|update|status|snapshot|verify-snapshot ID' >&2; exit 1 ;;
+  restore-snapshot)
+    test "$#" -eq 2 || { echo 'snapshot ID required' >&2; exit 1; }
+    compose stop api importer
+    compose run --rm --no-deps api python -m mise_api.backup restore --confirm-stopped "$2"
+    compose up -d --no-build --remove-orphans
+    ;;
+  *) echo 'usage: private-deploy.sh init|validate|update|status|snapshot|verify-snapshot ID|restore-snapshot ID' >&2; exit 1 ;;
 esac

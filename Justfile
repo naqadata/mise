@@ -87,3 +87,7 @@ private-snapshot:
 # Verify a previously created snapshot.
 private-verify-snapshot id:
     sh scripts/private-deploy.sh verify-snapshot {{quote(id)}}
+
+# Stop the API and importer, restore a verified snapshot, then restart them.
+private-restore-snapshot id:
+    sh scripts/private-deploy.sh restore-snapshot {{quote(id)}}
