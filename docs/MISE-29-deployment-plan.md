@@ -30,12 +30,18 @@ A Site with storage has an estimated base of 25 hosting credits per month plus r
 | --- | --- | --- |
 | Compose boundaries | Local development, production and importer configuration checks | Passed configuration checks; not deployment evidence |
 | Network and DNS | Read-only host listener, Docker and router interface inspection | Existing host name resolved on one desktop; custom application alias and all client paths unverified |
-| Storage and schedule | Read-only mount, permissions and rsnapshot configuration inspection | Existing rotations and parent backup source confirmed; live database exclusion and restore not tested |
-| Site boundary | No production Site created | Verify private SIWC enforcement, trusted owner identity and spoofing resistance, machine separation, header forwarding, incomplete credentials, D1 durability and atomicity before real data. Fail closed. |
-| Portability | Production required configuration and host-local backup integration | Not yet implemented or validated |
+| Storage and schedule | Mount and rsnapshot configuration inspected; scoped exclusion and snapshot schedule installed | Dry run passed; scheduled execution and monitoring not yet validated |
+| Site boundary | Owner-private Site provisioned; identity bootstrap and machine credential separation tested | Owner MCP behavior and D1 queue durability remain unverified; fail closed on any failed check |
+| Portability | Host-local settings and operator commands implemented and used | Clean-host recovery and independent operator execution remain unverified |
 | Desktop and Android | Real plugin and manual fallback flows | Not yet validated |
-| Recovery | Independent restore with importer and API stopped, assets and receipt ledger checked | Not yet validated; measure RPO/RTO |
+| Recovery | Empty snapshot restored from a copy on the backup volume with importer paused | Scheduled backup, populated restore, clean-host recovery and RPO/RTO remain unverified |
 
 After approval, prepare and validate host-local configuration, then verify LAN-only listeners, Host/Origin, TLS trust, redacted logs and outbound connectivity. Exercise synthetic preview, revision, cancellation, approval, queue/import, duplicate review, failure and retry on desktop and Android, plus manual fallback. Test credential rotation, capacity and purge without dropping pending recipes. Preserve sanitized evidence, document rollback, and keep the issue open until live acceptance and owner review. A mocked test or previous proof does not establish platform enforcement.
+
+## Deployment evidence so far
+
+The private API, importer and separate TLS proxy are running. A LAN command-line client verified the certificate using the exported private CA and received HTTP 200 for health; invalid Host returned 421 and invalid Origin returned 403. A separate Docker bridge probe timed out, and host socket inspection showed only the selected IPv4 HTTPS listener and no published database port. This does not establish external Internet reachability or desktop/Android CA trust. The importer reported a successful empty-queue sync.
+
+Both machine credentials were rotated: old credentials were rejected and replacements accepted after Site redeployment; the importer then synced successfully. A consistent database snapshot passed verification, and a copy placed on the backup volume restored into isolated writable staging with the importer paused; SQLite integrity and foreign-key checks passed. That drill used the initial empty database and an explicit backup copy, not a completed scheduled rsnapshot cycle or a clean-host recovery. The backup volume is on the same host. The rsnapshot configuration check and dry run showed the scoped live-database exclusion and inclusion of snapshots and assets; actual scheduled execution and alert delivery remain unverified.
 
 During initial replacement of the approved temporary identity bootstrap, owner operations were briefly enabled before the full live checks had passed. No recipe submission was made. Owner operations were then disabled by a runtime configuration change and redeployment; they were subsequently enabled for controlled synthetic acceptance after the initial private boundary and machine separation checks. The bootstrap route was absent from the restored production source and bundle, and returned 404 to a machine-authenticated request. Complete the remaining owner, D1 and device checks before treating the integration as accepted.
