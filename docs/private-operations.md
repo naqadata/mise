@@ -53,3 +53,5 @@ The initial approved bootstrap was verified in a normal signed-in owner session.
 ## Client and acceptance status
 
 On the owner's Mac, Safari accepted the trusted private CA and loaded the service over verified TLS. Chrome initially could not resolve the unqualified LAN hostname while using a public Secure DNS provider; changing Chrome's DNS mode to the operating-system default resolved the hostname and made the service load. This confirms the owner's current Chrome setup, not resolution through every DNS provider. Do not instruct clients to bypass certificate warnings or edit hosts files. Android CA trust and end-to-end acceptance remain outstanding and require physical-device interaction.
+
+The owner-private plugin carries the workflow in `plugin/EXTRACTION_INSTRUCTIONS.md`. When updating a Site-backed plugin, use its existing private account release and preserve the App binding, audience and presentation. A source read-back confirmed the MISE-28 skill is present in the existing plugin release; the owner still needs to connect it in ChatGPT before the live synthetic preview, cancellation, submission and receipt checks can run.
