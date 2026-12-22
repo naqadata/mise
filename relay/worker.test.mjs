@@ -5,14 +5,15 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import worker from './worker.mjs';
+import { canonicalDigest } from './contract.mjs';
 const fixture = JSON.parse(readFileSync(new URL('../contracts/fixture-envelope-synthetic.json',import.meta.url)));
 function database(path = ':memory:', initialize = true) {
- const sql = new DatabaseSync(path); if (initialize) sql.exec(readFileSync(new URL('./drizzle/0000_overrated_ultron.sql',import.meta.url),'utf8'));
+ const sql = new DatabaseSync(path); if (initialize) for (const file of ['0000_overrated_ultron.sql','0001_fair_silver_surfer.sql']) sql.exec(readFileSync(new URL(`./drizzle/${file}`,import.meta.url),'utf8'));
  return { sql, prepare(query) { return {bind(...args) { const stmt=sql.prepare(query); return {async run(){return stmt.run(...args)},async first(){return stmt.get(...args) ?? null},async all(){return {results:stmt.all(...args)}}};}};}};
 }
 const token='a'.repeat(64), headers={'content-type':'application/json','oai-authenticated-user-id':'owner'};
 const request = (path, method='GET', payload, extra={}) => new Request(`https://example.test${path}`,{method,headers:extra,body:payload === undefined ? undefined : JSON.stringify(payload)});
-async function rpc(env,name,args,auth=headers) {let res=await worker.fetch(request('/mcp','POST',{jsonrpc:'2.0',id:1,method:'tools/call',params:{name,arguments:args}},auth),env);return {status:res.status,body:await res.json()};}
+async function rpc(env,name,args,auth=headers) {if(name==='submit' && args && !args.previewToken && auth['oai-authenticated-user-id']) {const preview=await rpc(env,'preview',{submissionId:args.submissionId,duplicatePolicy:args.duplicatePolicy,payload:args.payload},auth);const snapshot=JSON.parse(preview.body.result.content[0].text);args={...args,previewToken:snapshot.previewToken};}let res=await worker.fetch(request('/mcp','POST',{jsonrpc:'2.0',id:1,method:'tools/call',params:{name,arguments:args}},auth),env);return {status:res.status,body:await res.json()};}
 test('auth separation, replay, conflict, poll and idempotent acknowledgement',async()=>{
  const DB=database(), env={DB,OWNER_ID:'owner',IMPORTER_TOKEN:token};
  assert.equal((await rpc(env,'submit',fixture,{'content-type':'application/json','x-mise-importer-token':token})).status,403);
@@ -43,7 +44,7 @@ test('invalid and partial credentials and no-store errors',async()=>{
    const r=await worker.fetch(request('/api/importer/pending','GET',undefined,extra),env); assert.equal(r.status,403); assert.equal(r.headers.get('cache-control'),'no-store');
  }
  const invalid=structuredClone(fixture);invalid.payload.schemaVersion=42;
- assert.equal(JSON.parse((await rpc(env,'submit',invalid)).body.result.content[0].text).error,'invalid submission');
+ assert.equal(JSON.parse((await rpc(env,'preview',invalid)).body.result.content[0].text).error,'unavailable');
 });
 test('rate limiting applies before expensive operations',async()=>{
  const env={DB:database(),OWNER_ID:'owner',IMPORTER_TOKEN:token};
@@ -70,7 +71,9 @@ test('queue survives database restart and concurrent replay remains unique',asyn
  const dir=mkdtempSync(join(tmpdir(),'mise-relay-')); const path=join(dir,'test.sqlite');
  try {
   let DB=database(path),env={DB,OWNER_ID:'owner',IMPORTER_TOKEN:token};
-  const responses=await Promise.all(Array.from({length:5},()=>rpc(env,'submit',structuredClone(fixture))));
+  const snapshot=JSON.parse((await rpc(env,'preview',structuredClone(fixture))).body.result.content[0].text);
+  const args={...structuredClone(fixture),previewToken:snapshot.previewToken};
+  const responses=await Promise.all(Array.from({length:5},()=>rpc(env,'submit',structuredClone(args))));
   for(const r of responses) assert.equal(JSON.parse(r.body.result.content[0].text).state,'queued');
   assert.equal(DB.sql.prepare('SELECT count(*) AS n FROM submissions').get().n,1); DB.sql.close();
   DB=database(path,false); env={...env,DB};
@@ -89,12 +92,13 @@ test('MCP transport accepts a near-limit envelope and rejects an oversized envel
  assert.equal(Buffer.byteLength(JSON.stringify(envelope)),100*1024-1);
  const wrapped=JSON.stringify({jsonrpc:'2.0',id:1,method:'tools/call',params:{name:'submit',arguments:envelope}});
  assert.ok(Buffer.byteLength(wrapped)>100*1024);
- const accepted=await rpc(env,'submit',envelope);
+ const snapshot=JSON.parse((await rpc(env,'preview',envelope)).body.result.content[0].text);
+ const accepted=await rpc(env,'submit',{...envelope,previewToken:snapshot.previewToken});
  assert.equal(JSON.parse(accepted.body.result.content[0].text).state,'queued');
  envelope.submissionId='123e4567-e89b-42d3-a456-426614174003';
  envelope.payload.recipe.notes.at(-1).text+='xx';
  assert.ok(Buffer.byteLength(JSON.stringify(envelope))>100*1024);
- assert.equal(JSON.parse((await rpc(env,'submit',envelope)).body.result.content[0].text).error,'invalid submission');
+ assert.equal(JSON.parse((await rpc(env,'preview',envelope)).body.result.content[0].text).error,'unavailable');
 });
 
 test('concurrent distinct submissions compete for the final pending slot',async()=>{
@@ -169,4 +173,60 @@ test('bounded offset allows progressing past unacknowledgeable oldest items',asy
  for(const query of ['offset=501','offset=-1','offset=1&offset=2','unexpected=1']) {
   assert.equal((await worker.fetch(request('/api/importer/pending?'+query,'GET',undefined,auth),env)).status,400);
  }
+});
+
+test('MCP preview is read-only and submit requires the exact approved digest',async()=>{
+ const DB=database(),env={DB,OWNER_ID:'owner',IMPORTER_TOKEN:token};
+ const list=await worker.fetch(request('/mcp','POST',{jsonrpc:'2.0',id:1,method:'tools/list'},headers),env);
+ const tools=(await list.json()).result.tools;
+ assert.deepEqual(tools.map(t=>t.name),['schema','preview','submit','receipt_status']);
+ assert.match(tools.find(t=>t.name==='preview').description,/does not queue or save recipe content/i);
+ const envelope=structuredClone(fixture);
+ const preview=await rpc(env,'preview',envelope);
+ const snapshot=JSON.parse(preview.body.result.content[0].text);
+ assert.equal(snapshot.queued,false); assert.equal(snapshot.approvalRequired,true);
+ assert.match(snapshot.previewToken,/^[a-f0-9]{64}$/); assert.ok(snapshot.previewExpiresAt>Date.now()/1000);
+ assert.equal(DB.sql.prepare('SELECT count(*) AS n FROM submissions').get().n,0);
+ const changed=structuredClone(envelope); changed.payload.recipe.title+=' changed';
+ const mismatch=await rpc(env,'submit',{...changed,previewToken:snapshot.previewToken});
+ assert.equal(JSON.parse(mismatch.body.result.content[0].text).error,'preview token invalid or expired');
+ assert.equal(DB.sql.prepare('SELECT count(*) AS n FROM submissions').get().n,0);
+ const accepted=await rpc(env,'submit',{...envelope,previewToken:snapshot.previewToken});
+ assert.equal(JSON.parse(accepted.body.result.content[0].text).state,'queued');
+ const retry=await rpc(env,'submit',{...envelope,previewToken:snapshot.previewToken});
+ assert.equal(JSON.parse(retry.body.result.content[0].text).digest,snapshot.digest);
+});
+
+test('submit requires a server preview token bound to ID, policy and payload',async()=>{
+ const DB=database(),env={DB,OWNER_ID:'owner',IMPORTER_TOKEN:token};
+ const envelope=structuredClone(fixture),digest=canonicalDigest(envelope.payload);
+ const bypass=await rpc(env,'submit',{...envelope,expectedDigest:digest});
+ assert.equal(JSON.parse(bypass.body.result.content[0].text).error,'preview token required');
+ const first=JSON.parse((await rpc(env,'preview',envelope)).body.result.content[0].text);
+ const changedPolicy={...envelope,duplicatePolicy:envelope.duplicatePolicy==='review'?'allow_identical':'review'};
+ assert.equal(JSON.parse((await rpc(env,'submit',{...changedPolicy,previewToken:first.previewToken})).body.result.content[0].text).error,'preview token invalid or expired');
+ const changedPayload=structuredClone(envelope); changedPayload.payload.recipe.title+=' changed';
+ assert.equal(JSON.parse((await rpc(env,'submit',{...changedPayload,previewToken:first.previewToken})).body.result.content[0].text).error,'preview token invalid or expired');
+ const changedId={...envelope,submissionId:'123e4567-e89b-42d3-a456-426614174099'};
+ assert.equal(JSON.parse((await rpc(env,'submit',{...changedId,previewToken:first.previewToken})).body.result.content[0].text).error,'preview token invalid or expired');
+ DB.sql.prepare('UPDATE preview_tokens SET expires_at=? WHERE id=?').run(Math.floor(Date.now()/1000)-1,envelope.submissionId);
+ assert.equal(JSON.parse((await rpc(env,'submit',{...envelope,previewToken:first.previewToken})).body.result.content[0].text).error,'preview token invalid or expired');
+ assert.equal(DB.sql.prepare('SELECT count(*) AS n FROM submissions').get().n,0);
+});
+
+test('cancel leaves queue untouched and uncertain retries remain idempotent',async()=>{
+ const DB=database(),env={DB,OWNER_ID:'owner',IMPORTER_TOKEN:token},envelope=structuredClone(fixture);
+ const cancelled=JSON.parse((await rpc(env,'preview',envelope)).body.result.content[0].text);
+ assert.equal(DB.sql.prepare('SELECT count(*) AS n FROM submissions').get().n,0);
+ // Cancellation is a client decision: no submit call is made, so the preview token expires unused.
+ DB.sql.prepare('UPDATE preview_tokens SET expires_at=? WHERE id=?').run(Math.floor(Date.now()/1000)-1,envelope.submissionId);
+ assert.equal(DB.sql.prepare('SELECT count(*) AS n FROM submissions').get().n,0);
+ const expired=await rpc(env,'submit',{...envelope,previewToken:cancelled.previewToken});
+ assert.equal(JSON.parse(expired.body.result.content[0].text).error,'preview token invalid or expired');
+ const fresh=JSON.parse((await rpc(env,'preview',envelope)).body.result.content[0].text);
+ const first=JSON.parse((await rpc(env,'submit',{...envelope,previewToken:fresh.previewToken})).body.result.content[0].text);
+ DB.sql.prepare('UPDATE preview_tokens SET expires_at=? WHERE id=?').run(Math.floor(Date.now()/1000)-1,envelope.submissionId);
+ const retry=JSON.parse((await rpc(env,'submit',{...envelope,previewToken:fresh.previewToken})).body.result.content[0].text);
+ assert.equal(first.state,'queued'); assert.deepEqual(retry,first);
+ assert.equal(DB.sql.prepare('SELECT count(*) AS n FROM submissions').get().n,1);
 });
