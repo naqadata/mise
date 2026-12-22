@@ -1,0 +1,7 @@
+services:
+  api:
+    image: mise:dev
+    build:
+      context: .
+      dockerfile: deploy/Dockerfile
+      target: runtime
