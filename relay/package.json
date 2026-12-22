@@ -2,6 +2,19 @@
   "name": "@mise/relay",
   "private": true,
   "type": "module",
-  "scripts": {"test": "node --test contract.test.mjs"},
-  "dependencies": {"ajv": "8.20.0", "ajv-formats": "3.0.1", "canonicalize": "5.1.0"}
+  "scripts": {
+    "test": "node generate-validators.mjs && node --test *.test.mjs",
+    "build": "node generate-validators.mjs && node build.mjs",
+    "generate": "node generate-validators.mjs"
+  },
+  "dependencies": {
+    "ajv": "8.20.0",
+    "ajv-formats": "3.0.1",
+    "canonicalize": "5.1.0"
+  },
+  "devDependencies": {
+    "drizzle-kit": "0.31.10",
+    "drizzle-orm": "0.45.2",
+    "esbuild": "0.25.12"
+  }
 }
