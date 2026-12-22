@@ -68,6 +68,10 @@ importer-compose-check:
 private-check:
     sh scripts/private-deploy.sh validate
 
+# Create missing private deployment leaf directories and check existing ones.
+private-init:
+    sh scripts/private-deploy.sh init
+
 # Apply an already-built, reviewed image to the private deployment.
 private-update:
     sh scripts/private-deploy.sh update

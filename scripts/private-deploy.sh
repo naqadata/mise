@@ -9,6 +9,9 @@ ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 set -a
 . "$MISE_CONFIG_FILE"
 set +a
+if [ "${1:-}" = init ]; then
+  exec python3 "$ROOT/scripts/init-private-dirs.py"
+fi
 python3 "$ROOT/scripts/check-private-config.py"
 compose() { docker compose -f "$ROOT/compose.private.yaml" -f "$ROOT/compose.importer.yaml" --profile importer "$@"; }
 case "${1:-}" in
@@ -17,5 +20,5 @@ case "${1:-}" in
   status) compose ps ;;
   snapshot) compose run --rm --no-deps api python -m mise_api.backup create ;;
   verify-snapshot) test "$#" -eq 2 || { echo 'snapshot ID required' >&2; exit 1; }; compose run --rm --no-deps api python -m mise_api.backup verify "$2" ;;
-  *) echo 'usage: private-deploy.sh validate|update|status|snapshot|verify-snapshot ID' >&2; exit 1 ;;
+  *) echo 'usage: private-deploy.sh init|validate|update|status|snapshot|verify-snapshot ID' >&2; exit 1 ;;
 esac
