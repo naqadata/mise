@@ -1,10 +1,11 @@
-import { timingSafeEqual } from 'node:crypto';
+import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 import submissionSchema from '../contracts/submission-v1.schema.json' with { type: 'json' };
 import { parseStrictJson, validateEnvelope, canonicalDigest, MAX_JSON_BYTES } from './contract.mjs';
 
 const CAP_COUNT = 500, CAP_BYTES = 32 * 1024 * 1024, CAP_RECORDS = 10000;
 const RETENTION = 30 * 86400, STALE = 7 * 86400, PAGE = 10;
 const MCP_TRANSPORT_BYTES = 256 * 1024;
+const PREVIEW_VALIDITY = 10 * 60;
 const json = (data, status = 200) => new Response(JSON.stringify(data), { status, headers: { 'content-type': 'application/json', 'cache-control': 'no-store', 'x-content-type-options': 'nosniff' } });
 const now = () => Math.floor(Date.now() / 1000);
 const digestPattern = /^[0-9a-f]{64}$/;
@@ -50,6 +51,30 @@ async function submit(db, envelope) {
   if (row.digest !== digest || row.policy !== policy) return { error: 'conflict', status: 409 };
   return { id, digest, state: row.terminal_at === null ? 'queued' : row.outcome };
 }
+function tokenHash(value) { return createHash('sha256').update(value).digest('hex'); }
+async function preview(db, envelope) {
+  validateEnvelope(envelope);
+  const id = envelope.submissionId.toLowerCase(), digest = canonicalDigest(envelope.payload), policy = envelope.duplicatePolicy;
+  const previewToken = randomBytes(32).toString('hex'), expiresAt = now() + PREVIEW_VALIDITY;
+  await db.prepare('DELETE FROM preview_tokens WHERE expires_at < ?').bind(now()).run();
+  await db.prepare('INSERT INTO preview_tokens (id,token_hash,digest,policy,expires_at) VALUES (?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET token_hash=excluded.token_hash,digest=excluded.digest,policy=excluded.policy,expires_at=excluded.expires_at')
+    .bind(id,tokenHash(previewToken),digest,policy,expiresAt).run();
+  return {submissionId:id,digest,duplicatePolicy:policy,payload:envelope.payload,previewToken,previewExpiresAt:expiresAt,approvalRequired:true,queued:false};
+}
+async function submitPreview(db, args) {
+  if (!args || Object.keys(args).sort().join(',') !== 'duplicatePolicy,payload,previewToken,submissionId' || typeof args.previewToken !== 'string' || !/^[a-f0-9]{64}$/.test(args.previewToken)) return {error:'preview token required'};
+  const {previewToken,...envelope}=args;
+  try { validateEnvelope(envelope); } catch { return {error:'invalid submission'}; }
+  envelope.submissionId=envelope.submissionId.toLowerCase();
+  const digest=canonicalDigest(envelope.payload), id=envelope.submissionId, policy=envelope.duplicatePolicy;
+  const existing=await db.prepare('SELECT digest,policy,terminal_at,outcome FROM submissions WHERE id=? AND (terminal_at IS NULL OR terminal_at>?)').bind(id,now()-RETENTION).first();
+  if (existing) return existing.digest===digest && existing.policy===policy ? {id,digest,state:existing.terminal_at===null?'queued':existing.outcome} : {error:'conflict',status:409};
+  const row=await db.prepare('SELECT token_hash,digest,policy,expires_at FROM preview_tokens WHERE id=?').bind(id).first();
+  if (!row || row.expires_at < now() || row.digest!==digest || row.policy!==policy || !timingSafeEqual(Buffer.from(row.token_hash),Buffer.from(tokenHash(previewToken)))) return {error:'preview token invalid or expired'};
+  const result=await submit(db,envelope);
+  if (result.state==='queued') await db.prepare('DELETE FROM preview_tokens WHERE id=? AND token_hash=?').bind(id,row.token_hash).run();
+  return result;
+}
 async function mcp(req, env) {
   if (!owner(req, env)) return json({error:'unauthorized'},403);
   if (!await rate(env.DB, 'owner')) return json({error:'rate limited'},429);
@@ -59,31 +84,18 @@ async function mcp(req, env) {
   if (rpc.method === 'server/discover') result = {supportedVersions:['2026-07-28'],capabilities:{tools:{}}};
   else if (rpc.method === 'tools/list') result = {tools:[
     {name:'schema',description:'Return the current Mise recipe submission schema and byte limit. Call before extraction when uncertain.',inputSchema:{type:'object',additionalProperties:false,properties:{}}},
-    {name:'preview',description:'Validate and return a recipe snapshot for the user to review. This never queues or saves. Extract only the latest agreed recipe from the current conversation; omit unknown facts. Dry ingredients use grams and liquids use US volume only when the source supports that unit. Never infer density conversions. Ask about material missing facts. Call submit only after the user explicitly approves this exact preview.',inputSchema:{type:'object',additionalProperties:false,properties:{submissionId:{type:'string',format:'uuid'},duplicatePolicy:{enum:['review','allow_identical']},payload:{type:'object'}},required:['submissionId','duplicatePolicy','payload']}},
-    {name:'submit',description:'Queue an exact previewed snapshot only after explicit user approval of that snapshot. Pass the same submissionId, duplicatePolicy and payload returned by preview and its digest as expectedDigest. Do not revise content between preview and approval. Default duplicatePolicy to review. Platform confirmation must remain enabled. Returns queued or an existing idempotent receipt.',inputSchema:{type:'object',additionalProperties:false,properties:{submissionId:{type:'string',format:'uuid'},duplicatePolicy:{enum:['review','allow_identical']},payload:{type:'object'},expectedDigest:{type:'string',pattern:'^[0-9a-f]{64}$'}},required:['submissionId','duplicatePolicy','payload','expectedDigest']}},
+    {name:'preview',description:'Validate and return a recipe snapshot and short-lived preview token bound to its submission ID, duplicate policy and digest. This does not queue or save recipe content; it stores only bounded-lived token metadata. Extract only the latest agreed recipe from the current conversation; omit unknown facts. Dry ingredients use grams and liquids use US volume only when the source supports that unit. Never infer density conversions. Ask about material missing facts. Preview does not check the home cookbook; the home importer performs authoritative duplicate detection. Call submit only after the user explicitly approves this exact preview. The token proves a server preview occurred, not human approval.',inputSchema:{type:'object',additionalProperties:false,properties:{submissionId:{type:'string',format:'uuid'},duplicatePolicy:{enum:['review','allow_identical']},payload:{type:'object'}},required:['submissionId','duplicatePolicy','payload']}},
+    {name:'submit',description:'Queue an exact previewed snapshot only after explicit user approval of that snapshot. Pass the same submissionId, duplicatePolicy, payload and previewToken returned by preview. Do not revise content between preview and approval. Default duplicatePolicy to review. Platform confirmation must remain enabled. The token does not prove human approval. Matching retries for an already accepted submission return the existing idempotent receipt.',inputSchema:{type:'object',additionalProperties:false,properties:{submissionId:{type:'string',format:'uuid'},duplicatePolicy:{enum:['review','allow_identical']},payload:{type:'object'},previewToken:{type:'string',pattern:'^[a-f0-9]{64}$'}},required:['submissionId','duplicatePolicy','payload','previewToken']}},
     {name:'receipt_status',description:'Read the state for a submission previously sent by this owner. Returns queued, imported, review, rejected, or not found without returning recipe content.',inputSchema:{type:'object',additionalProperties:false,properties:{id:{type:'string',format:'uuid'}},required:['id']}}
   ]};
   else if (rpc.method === 'tools/call') {
     const args = rpc.params?.arguments, name = rpc.params?.name; let value;
     try {
       if (name === 'preview') {
-        validateEnvelope(args);
-        value = {submissionId:args.submissionId,digest:canonicalDigest(args.payload),duplicatePolicy:args.duplicatePolicy,payload:args.payload,approvalRequired:true,queued:false};
+        value=await preview(env.DB,args);
       }
       else if (name === 'submit') {
-        if (!args || Object.keys(args).sort().join(',') !== 'duplicatePolicy,expectedDigest,payload,submissionId' ||
-            typeof args.expectedDigest !== 'string') value = {error:'preview snapshot mismatch'};
-        else {
-          const {expectedDigest,...envelope}=args;
-          try {
-            validateEnvelope(envelope);
-            if (canonicalDigest(envelope.payload) !== expectedDigest) value={error:'preview snapshot mismatch'};
-            else {
-              value=await submit(env.DB,envelope);
-              if (value.digest && value.digest !== expectedDigest) value={error:'submission digest conflict'};
-            }
-          } catch { value={error:'invalid submission'}; }
-        }
+        value=await submitPreview(env.DB,args);
       }
       else if (name === 'receipt_status' && args && Object.keys(args).length === 1 && typeof args.id === 'string' && uuidPattern.test(args.id.toLowerCase())) {
         const row = await env.DB.prepare('SELECT digest,created,terminal_at,outcome FROM submissions WHERE id = ? AND (terminal_at IS NULL OR terminal_at > ?)').bind(args.id.toLowerCase(),now()-RETENTION).first();
