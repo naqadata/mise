@@ -14,7 +14,7 @@ from pathlib import Path
 from .backup import assert_writes_enabled, operation_lock
 from .contract import canonical_digest, validate_recipe
 
-SCHEMA_VERSION = 2
+SCHEMA_VERSION = 3
 MIN_SQLITE_VERSION = (3, 50, 4)
 BUSY_TIMEOUT_MS = 5000
 
@@ -69,6 +69,21 @@ MIGRATIONS = {
         "CREATE INDEX recipe_metadata_title ON recipe_metadata(title)",
         "CREATE INDEX recipe_metadata_category ON recipe_metadata(category)",
         "CREATE INDEX recipe_metadata_cuisine ON recipe_metadata(cuisine)",
+    ),
+
+    3: (
+        """CREATE TABLE relay_receipts (
+            submission_id TEXT PRIMARY KEY, digest TEXT NOT NULL, policy TEXT,
+            outcome TEXT NOT NULL, recipe_id TEXT REFERENCES recipes(id) ON DELETE SET NULL,
+            review_envelope TEXT, review_decision TEXT, failure_code TEXT, created_at TEXT NOT NULL
+        )""",
+        ("CREATE INDEX relay_review_pending ON relay_receipts(created_at, submission_id) "
+         "WHERE review_envelope IS NOT NULL"),
+        "CREATE INDEX relay_receipt_outcome ON relay_receipts(outcome)",
+        """CREATE TABLE importer_status (
+            id INTEGER PRIMARY KEY CHECK(id = 1), state TEXT NOT NULL,
+            last_success TEXT, updated_at TEXT NOT NULL
+        )""",
     ),
 }
 

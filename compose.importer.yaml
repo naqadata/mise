@@ -1,0 +1,39 @@
+# Optional local configuration only. Production deployment and secret creation require approval.
+services:
+  importer:
+    image: ${MISE_IMAGE:-mise:local}
+    profiles: [importer]
+    user: "${MISE_UID:-10001}:${MISE_GID:-10001}"
+    init: true
+    read_only: true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=16m
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    pids_limit: 64
+    mem_limit: 256m
+    restart: on-failure
+    command: [python, -m, mise_api.importer, run]
+    environment:
+      MISE_DATABASE_PATH: /var/lib/mise/db/mise.sqlite3
+      MISE_RELAY_ORIGIN: ${MISE_RELAY_ORIGIN:-}
+      MISE_SIWC_FILE: /run/mise-secrets/siwc
+      MISE_IMPORTER_TOKEN_FILE: /run/mise-secrets/importer-token
+    volumes:
+      - type: bind
+        source: ${MISE_DB_HOST_DIR:-./.local/db}
+        target: /var/lib/mise/db
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ${MISE_SECRET_HOST_DIR:-./.local/secrets}/siwc
+        target: /run/mise-secrets/siwc
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ${MISE_SECRET_HOST_DIR:-./.local/secrets}/importer-token
+        target: /run/mise-secrets/importer-token
+        read_only: true
+        bind:
+          create_host_path: false

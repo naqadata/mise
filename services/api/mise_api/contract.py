@@ -67,7 +67,8 @@ def _reject_constant(value: str) -> None:
     raise ContractError(f"non-finite JSON number: {value}")
 
 
-def parse_json(data: bytes | str) -> Any:
+def parse_json(data: bytes | str, max_bytes: int = MAX_JSON_BYTES,
+               max_depth: int = MAX_JSON_DEPTH) -> Any:
     """Parse bounded UTF-8 JSON while rejecting duplicate keys and invalid scalars."""
     if isinstance(data, str):
         try:
@@ -76,8 +77,10 @@ def parse_json(data: bytes | str) -> Any:
             raise ContractError("invalid Unicode scalar") from error
     else:
         raw = data
-    if len(raw) > MAX_JSON_BYTES:
-        raise ContractError("JSON exceeds 100 KiB")
+    if not isinstance(max_bytes, int) or max_bytes < 1:
+        raise ContractError("invalid JSON byte limit")
+    if len(raw) > max_bytes:
+        raise ContractError("JSON exceeds 100 KiB" if max_bytes == MAX_JSON_BYTES else "JSON exceeds byte limit")
     try:
         text = raw.decode("utf-8", errors="strict")
         value = json.loads(
@@ -87,12 +90,12 @@ def parse_json(data: bytes | str) -> Any:
         )
     except (UnicodeDecodeError, json.JSONDecodeError, RecursionError) as error:
         raise ContractError("invalid UTF-8 JSON") from error
-    _check_tree(value)
+    _check_tree(value, max_depth=max_depth)
     return value
 
 
-def _check_tree(value: Any, depth: int = 0) -> None:
-    if depth > MAX_JSON_DEPTH:
+def _check_tree(value: Any, depth: int = 0, max_depth: int = MAX_JSON_DEPTH) -> None:
+    if depth > max_depth:
         raise ContractError("JSON nesting exceeds 32 levels")
     if isinstance(value, str):
         if any(0xD800 <= ord(char) <= 0xDFFF for char in value):
@@ -103,11 +106,11 @@ def _check_tree(value: Any, depth: int = 0) -> None:
         raise ContractError("integer exceeds the interoperable safe range")
     elif isinstance(value, list):
         for item in value:
-            _check_tree(item, depth + 1)
+            _check_tree(item, depth + 1, max_depth)
     elif isinstance(value, dict):
         for key, item in value.items():
-            _check_tree(key, depth + 1)
-            _check_tree(item, depth + 1)
+            _check_tree(key, depth + 1, max_depth)
+            _check_tree(item, depth + 1, max_depth)
 
 
 def _check_encoded_size(value: Any) -> None:

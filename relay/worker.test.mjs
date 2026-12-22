@@ -158,3 +158,15 @@ test('malformed and oversized MCP and acknowledgement requests are rejected',asy
  }
  assert.equal(env.DB.sql.prepare('SELECT count(*) AS n FROM submissions').get().n,0);
 });
+
+test('bounded offset allows progressing past unacknowledgeable oldest items',async()=>{
+ const DB=database(),env={DB,OWNER_ID:'owner',IMPORTER_TOKEN:token};
+ const insert=DB.sql.prepare('INSERT INTO submissions VALUES (?,?,?,?,?,?,?,?)');
+ for(let i=0;i<12;i++) insert.run(`pending-${String(i).padStart(2,'0')}`,'d','review','{}',2,1,null,null);
+ const auth={'x-mise-importer-token':token};
+ const response=await worker.fetch(request('/api/importer/pending?offset=10','GET',undefined,auth),env);
+ assert.deepEqual((await response.json()).items.map(v=>v.id),['pending-10','pending-11']);
+ for(const query of ['offset=501','offset=-1','offset=1&offset=2','unexpected=1']) {
+  assert.equal((await worker.fetch(request('/api/importer/pending?'+query,'GET',undefined,auth),env)).status,400);
+ }
+});

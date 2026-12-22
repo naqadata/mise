@@ -13,7 +13,7 @@ from mise_api.backup import (
     BackupManager,
     operation_lock,
 )
-from mise_api.storage import ConflictError, RecipeStore, StorageError
+from mise_api.storage import SCHEMA_VERSION, ConflictError, RecipeStore, StorageError
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -28,7 +28,7 @@ def test_fresh_and_upgrade_are_idempotent_and_round_trip(tmp_path: Path) -> None
     store.initialize()
     store.initialize()
     with sqlite3.connect(path) as db:
-        assert db.execute("PRAGMA user_version").fetchone() == (2,)
+        assert db.execute("PRAGMA user_version").fetchone() == (SCHEMA_VERSION,)
         assert db.execute("PRAGMA journal_mode").fetchone() == ("wal",)
     for name in ("a", "b", "c"):
         payload = fixture(name)
@@ -61,7 +61,7 @@ def test_upgrade_existing_version_zero_preserves_data(tmp_path: Path) -> None:
     RecipeStore(path).initialize()
     with sqlite3.connect(path) as db:
         assert db.execute("SELECT value FROM existing").fetchone() == ("synthetic",)
-        assert db.execute("PRAGMA user_version").fetchone() == (2,)
+        assert db.execute("PRAGMA user_version").fetchone() == (SCHEMA_VERSION,)
 
 
 def test_operation_lock_wait_is_bounded(tmp_path: Path) -> None:
