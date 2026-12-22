@@ -11,7 +11,7 @@ def test_init_is_idempotent_and_refuses_to_change_existing_permissions(tmp_path:
     if os.getuid() == 0 or os.getgid() == 0:
         pytest.skip("test requires a non-root user")
     root = tmp_path.resolve()
-    names = ["DB_HOST", "DATA_HOST", "BACKUP_HOST", "SECRET_HOST", "CADDY_DATA", "CADDY_CONFIG"]
+    names = ["DB_HOST", "DATA_HOST", "BACKUP_HOST", "SECRET_HOST"]
     env = {**os.environ, "MISE_UID": str(os.getuid()), "MISE_GID": str(os.getgid())}
     for name in names:
         env[f"MISE_{name}_DIR"] = str(root / name)

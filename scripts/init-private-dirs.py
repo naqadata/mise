@@ -22,8 +22,6 @@ specs = [
     ("MISE_DATA_HOST_DIR", uid, gid, 0o750),
     ("MISE_BACKUP_HOST_DIR", uid, gid, 0o700),
     ("MISE_SECRET_HOST_DIR", os.geteuid(), gid, 0o750),
-    ("MISE_CADDY_DATA_DIR", os.geteuid(), os.getegid(), 0o700),
-    ("MISE_CADDY_CONFIG_DIR", os.geteuid(), os.getegid(), 0o700),
 ]
 paths = []
 for key, owner, group, mode in specs:

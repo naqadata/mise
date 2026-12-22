@@ -12,11 +12,11 @@ def required(name: str) -> str:
     return value
 
 
-for key in ("MISE_PROJECT_NAME", "MISE_IMAGE", "MISE_CADDY_IMAGE", "MISE_TLS_HOST"):
+for key in ("MISE_PROJECT_NAME", "MISE_IMAGE", "MISE_HOSTNAME"):
     required(key)
-for key in ("MISE_UID", "MISE_GID", "MISE_BACKUP_RETENTION", "MISE_HTTPS_PORT"):
+for key in ("MISE_UID", "MISE_GID", "MISE_BACKUP_RETENTION", "MISE_HTTP_PORT"):
     value = required(key)
-    if not value.isdecimal() or int(value) < 1 or (key == "MISE_HTTPS_PORT" and int(value) > 65535):
+    if not value.isdecimal() or int(value) < 1 or (key == "MISE_HTTP_PORT" and int(value) > 65535):
         raise SystemExit(f"{key} must be a valid positive integer")
 try:
     address = ipaddress.ip_address(required("MISE_BIND_ADDRESS"))
@@ -24,20 +24,20 @@ except ValueError as error:
     raise SystemExit("MISE_BIND_ADDRESS must be an IP address") from error
 if address.is_unspecified or not (address.is_private or address.is_loopback):
     raise SystemExit("MISE_BIND_ADDRESS must be a specific private or loopback address")
-host = required("MISE_TLS_HOST").lower()
+host = required("MISE_HOSTNAME").lower()
 hosts = [item.strip().lower() for item in required("MISE_ALLOWED_HOSTS").split(",")]
 origins = [item.strip() for item in required("MISE_ALLOWED_ORIGINS").split(",")]
 if host not in hosts or any(not item or "*" in item or "/" in item for item in hosts):
-    raise SystemExit("MISE_ALLOWED_HOSTS must contain the exact TLS hostname")
+    raise SystemExit("MISE_ALLOWED_HOSTS must contain the exact configured hostname")
 for origin in origins:
     parsed = urlsplit(origin)
-    if parsed.scheme != "https" or parsed.hostname not in hosts or parsed.username or parsed.password or parsed.path or parsed.query or parsed.fragment or "*" in origin or parsed.port != int(os.environ["MISE_HTTPS_PORT"]):
-        raise SystemExit("MISE_ALLOWED_ORIGINS must contain exact HTTPS origins")
+    if parsed.scheme != "http" or parsed.hostname not in hosts or parsed.username or parsed.password or parsed.path or parsed.query or parsed.fragment or "*" in origin or parsed.port != int(os.environ["MISE_HTTP_PORT"]):
+        raise SystemExit("MISE_ALLOWED_ORIGINS must contain exact HTTP origins")
 relay = urlsplit(required("MISE_RELAY_ORIGIN"))
 if relay.scheme != "https" or not relay.hostname or relay.username or relay.password or relay.path or relay.query or relay.fragment:
     raise SystemExit("MISE_RELAY_ORIGIN must be an HTTPS origin")
 paths = []
-for key in ("MISE_DB_HOST_DIR", "MISE_DATA_HOST_DIR", "MISE_BACKUP_HOST_DIR", "MISE_CADDYFILE", "MISE_CADDY_DATA_DIR", "MISE_CADDY_CONFIG_DIR", "MISE_SECRET_HOST_DIR"):
+for key in ("MISE_DB_HOST_DIR", "MISE_DATA_HOST_DIR", "MISE_BACKUP_HOST_DIR", "MISE_SECRET_HOST_DIR"):
     path = Path(required(key))
     if not path.is_absolute() or not path.exists() or path.is_symlink():
         raise SystemExit(f"{key} must be an existing absolute non-symlink path")

@@ -19,6 +19,8 @@ services:
       MISE_BACKUP_RETENTION: ${MISE_BACKUP_RETENTION:?Set MISE_BACKUP_RETENTION}
       MISE_ALLOWED_HOSTS: ${MISE_ALLOWED_HOSTS:?Set MISE_ALLOWED_HOSTS}
       MISE_ALLOWED_ORIGINS: ${MISE_ALLOWED_ORIGINS:?Set MISE_ALLOWED_ORIGINS}
+    ports:
+      - "${MISE_BIND_ADDRESS:?Set MISE_BIND_ADDRESS}:${MISE_HTTP_PORT:?Set MISE_HTTP_PORT}:8000"
     volumes:
       - type: bind
         source: ${MISE_DB_HOST_DIR:?Set MISE_DB_HOST_DIR}
@@ -32,31 +34,6 @@ services:
         source: ${MISE_BACKUP_HOST_DIR:?Set MISE_BACKUP_HOST_DIR}
         target: /var/lib/mise/backups
         bind: {create_host_path: false}
-    networks: [private]
-  proxy:
-    image: ${MISE_CADDY_IMAGE:?Set MISE_CADDY_IMAGE}
-    restart: unless-stopped
-    read_only: true
-    cap_drop: [ALL]
-    security_opt: [no-new-privileges:true]
-    environment:
-      MISE_TLS_HOST: ${MISE_TLS_HOST:?Set MISE_TLS_HOST}
-    ports:
-      - "${MISE_BIND_ADDRESS:?Set MISE_BIND_ADDRESS}:${MISE_HTTPS_PORT:?Set MISE_HTTPS_PORT}:8443"
-    volumes:
-      - type: bind
-        source: ${MISE_CADDYFILE:?Set MISE_CADDYFILE}
-        target: /etc/caddy/Caddyfile
-        read_only: true
-        bind: {create_host_path: false}
-      - type: bind
-        source: ${MISE_CADDY_DATA_DIR:?Set MISE_CADDY_DATA_DIR}
-        target: /data
-        bind: {create_host_path: false}
-      - type: bind
-        source: ${MISE_CADDY_CONFIG_DIR:?Set MISE_CADDY_CONFIG_DIR}
-        target: /config
-        bind: {create_host_path: false}
-    networks: [private]
+    networks: [api]
 networks:
-  private: {}
+  api: {}

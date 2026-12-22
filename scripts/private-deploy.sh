@@ -16,7 +16,7 @@ python3 "$ROOT/scripts/check-private-config.py"
 compose() { docker compose -f "$ROOT/compose.private.yaml" -f "$ROOT/compose.importer.yaml" --profile importer "$@"; }
 case "${1:-}" in
   validate) compose config --quiet ;;
-  update) compose config --quiet; compose up -d --no-build ;;
+  update) compose config --quiet; compose up -d --no-build --remove-orphans ;;
   status) compose ps ;;
   snapshot) compose run --rm --no-deps api python -m mise_api.backup create ;;
   verify-snapshot) test "$#" -eq 2 || { echo 'snapshot ID required' >&2; exit 1; }; compose run --rm --no-deps api python -m mise_api.backup verify "$2" ;;
