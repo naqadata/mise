@@ -26,6 +26,7 @@ services:
       MISE_DATABASE_PATH: /var/lib/mise/db/mise.sqlite3
       MISE_DATA_DIR: /var/lib/mise/data
       MISE_BACKUP_DIR: /var/lib/mise/backups
+      MISE_BACKUP_RETENTION: ${MISE_BACKUP_RETENTION:-30}
       MISE_SECRET_DIR: /run/mise-secrets
       MISE_ALLOWED_HOSTS: ${MISE_ALLOWED_HOSTS:-localhost,127.0.0.1}
       MISE_ALLOWED_ORIGINS: ${MISE_ALLOWED_ORIGINS:-http://localhost:8000,http://127.0.0.1:8000}
