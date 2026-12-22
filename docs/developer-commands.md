@@ -8,6 +8,8 @@ Commands are grouped by purpose in the Justfile. Run `just` to list them.
 | API | `just api` | Run FastAPI on loopback port 8000. |
 | Web | `just web` | Run Vite on loopback port 5173. |
 | Validation | `just test` | Run API and contract tests using temporary test state. |
-| Build | `just build` | Build the minimal web scaffold. |
+| Build | `just build` | Build the React/Vite web assets. |
+| Local containers | `just compose-init`, `just compose-check`, `just compose-up`, `just compose-smoke`, `just compose-down` | Initialize ignored local paths, validate, and smoke the loopback-only Compose service. |
+| Production config | `just compose-prod-check` | Render the production overlay only; it does not deploy. |
 
-Local development has no shared or production data directory. Tests use in-memory HTTP clients and checked-in sanitized fixtures. Runtime state and databases are not created by bootstrap or health checks. Do not bind the development service to a LAN or public interface as part of this scaffold.
+Local tests use in-memory HTTP clients and checked-in sanitized fixtures. Bootstrap and health checks do not create a database. Compose paths are described in [local Compose](local-compose.md); the default published port is loopback-only. Do not change Malcolm or bind to a LAN/public interface before the paths and network choices are confirmed.

@@ -1,0 +1,4 @@
+services:
+  api:
+    image: ${MISE_IMAGE:?Set MISE_IMAGE to a reviewed local image reference}
+    pull_policy: never

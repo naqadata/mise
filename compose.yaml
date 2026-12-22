@@ -1,0 +1,63 @@
+name: ${MISE_PROJECT_NAME:-mise}
+
+x-mise-host-paths:
+  database: ${MISE_DB_HOST_DIR:-./.local/db}
+  data: ${MISE_DATA_HOST_DIR:-./.local/data}
+  backups: ${MISE_BACKUP_HOST_DIR:-./.local/backups}
+  secrets: ${MISE_SECRET_HOST_DIR:-./.local/secrets}
+
+services:
+  api:
+    image: ${MISE_IMAGE:-mise:local}
+    user: "${MISE_UID:-10001}:${MISE_GID:-10001}"
+    init: true
+    read_only: true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=16m
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    pids_limit: 128
+    mem_limit: 384m
+    restart: unless-stopped
+    environment:
+      MISE_STATIC_DIR: /app/static
+      MISE_DATABASE_PATH: /var/lib/mise/db/mise.sqlite3
+      MISE_DATA_DIR: /var/lib/mise/data
+      MISE_BACKUP_DIR: /var/lib/mise/backups
+      MISE_SECRET_DIR: /run/mise-secrets
+      MISE_ALLOWED_HOSTS: ${MISE_ALLOWED_HOSTS:-localhost,127.0.0.1}
+      MISE_ALLOWED_ORIGINS: ${MISE_ALLOWED_ORIGINS:-http://localhost:8000,http://127.0.0.1:8000}
+    volumes:
+      - type: bind
+        source: ${MISE_DB_HOST_DIR:-./.local/db}
+        target: /var/lib/mise/db
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ${MISE_DATA_HOST_DIR:-./.local/data}
+        target: /var/lib/mise/data
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ${MISE_BACKUP_HOST_DIR:-./.local/backups}
+        target: /var/lib/mise/backups
+        bind:
+          create_host_path: false
+    ports:
+      - name: api
+        target: 8000
+        published: "${MISE_HTTP_PORT:-8000}"
+        host_ip: ${MISE_BIND_ADDRESS:-127.0.0.1}
+        protocol: tcp
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/health', timeout=2)"
+      interval: 15s
+      timeout: 3s
+      retries: 3
+      start_period: 10s

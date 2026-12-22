@@ -1,6 +1,6 @@
 set dotenv-load := false
 
-# List the available Mise command families.
+# List available Mise command families.
 default:
     @just --list --unsorted
 
@@ -11,8 +11,8 @@ bootstrap:
     mise exec -- python -m venv .venv
     .venv/bin/pip install -r requirements.lock
 
-# Run the API at loopback only.
-api:
+# Run the API at loopback only (build the web assets first).
+api: build
     PYTHONPATH=services/api .venv/bin/uvicorn mise_api.main:app --host 127.0.0.1 --port 8000 --reload
 
 # Run the Vite development server at loopback only.
@@ -23,6 +23,30 @@ web:
 test:
     PYTHONPATH=services/api .venv/bin/pytest
 
-# Build the minimal web workspace.
+# Build the web workspace.
 build:
     mise exec -- pnpm build
+
+# Create ignored private local Compose paths and a mode-0600 .env.
+compose-init:
+    mise exec -- python scripts/compose-init.py
+
+# Validate the development Compose configuration.
+compose-check: compose-init
+    mise exec -- python scripts/check-compose.py dev
+
+# Validate production configuration without building, pulling, or deploying.
+compose-prod-check: compose-init
+    mise exec -- python scripts/check-compose.py prod
+
+# Build and start the isolated local Compose project.
+compose-up: compose-check
+    docker compose -f compose.yaml -f compose.dev.yaml up --build --detach
+
+# Smoke the compiled UI and API served by the Compose container.
+compose-smoke: compose-up
+    mise exec -- python scripts/compose-smoke.py
+
+# Stop the isolated local Compose project.
+compose-down:
+    docker compose -f compose.yaml -f compose.dev.yaml down
