@@ -1,0 +1,242 @@
+"""Strict v1 recipe and submission validation shared by API callers."""
+
+from __future__ import annotations
+
+import copy
+import hashlib
+import json
+import math
+import re
+from datetime import datetime
+from fractions import Fraction
+from pathlib import Path
+from typing import Any
+from urllib.parse import urlsplit
+from uuid import UUID
+
+import rfc8785
+from jsonschema import Draft202012Validator, FormatChecker
+
+ROOT = Path(__file__).resolve().parents[3]
+MAX_JSON_BYTES = 100 * 1024
+MAX_JSON_DEPTH = 32
+MAX_INGREDIENTS = 500
+MAX_STEPS = 500
+MAX_SAFE_INTEGER = 2**53 - 1
+SCHEMA = json.loads((ROOT / "contracts/recipe-v1.schema.json").read_text(encoding="utf-8"))
+ENVELOPE_SCHEMA = json.loads((ROOT / "contracts/submission-v1.schema.json").read_text(encoding="utf-8"))
+_format_checker = FormatChecker()
+
+
+@_format_checker.checks("date-time")
+def _is_rfc3339(value: Any) -> bool:
+    if not isinstance(value, str):
+        return True
+    if not re.fullmatch(
+        r"\d{4}-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12]\d|3[01])[Tt](?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.\d+)?(?:[Zz]|[+-](?:[01]\d|2[0-3]):[0-5]\d)",
+        value,
+    ):
+        return False
+    try:
+        datetime.fromisoformat(value[:-1] + "+00:00" if value[-1:].lower() == "z" else value)
+    except ValueError:
+        return False
+    return True
+
+
+_recipe_validator = Draft202012Validator(SCHEMA, format_checker=_format_checker)
+_envelope_validator = Draft202012Validator(ENVELOPE_SCHEMA, format_checker=_format_checker)
+Draft202012Validator.check_schema(SCHEMA)
+Draft202012Validator.check_schema(ENVELOPE_SCHEMA)
+
+
+class ContractError(ValueError):
+    """Input fails a structural, semantic, or resource bound."""
+
+
+def _object_without_duplicate_keys(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+    result: dict[str, Any] = {}
+    for key, value in pairs:
+        if key in result:
+            raise ContractError(f"duplicate JSON key: {key}")
+        result[key] = value
+    return result
+
+
+def _reject_constant(value: str) -> None:
+    raise ContractError(f"non-finite JSON number: {value}")
+
+
+def parse_json(data: bytes | str) -> Any:
+    """Parse bounded UTF-8 JSON while rejecting duplicate keys and invalid scalars."""
+    if isinstance(data, str):
+        try:
+            raw = data.encode("utf-8", errors="strict")
+        except UnicodeEncodeError as error:
+            raise ContractError("invalid Unicode scalar") from error
+    else:
+        raw = data
+    if len(raw) > MAX_JSON_BYTES:
+        raise ContractError("JSON exceeds 100 KiB")
+    try:
+        text = raw.decode("utf-8", errors="strict")
+        value = json.loads(
+            text,
+            object_pairs_hook=_object_without_duplicate_keys,
+            parse_constant=_reject_constant,
+        )
+    except (UnicodeDecodeError, json.JSONDecodeError) as error:
+        raise ContractError("invalid UTF-8 JSON") from error
+    _check_tree(value)
+    return value
+
+
+def _check_tree(value: Any, depth: int = 0) -> None:
+    if depth > MAX_JSON_DEPTH:
+        raise ContractError("JSON nesting exceeds 32 levels")
+    if isinstance(value, str):
+        if any(0xD800 <= ord(char) <= 0xDFFF for char in value):
+            raise ContractError("invalid Unicode surrogate")
+    elif isinstance(value, float) and not math.isfinite(value):
+        raise ContractError("non-finite JSON number")
+    elif isinstance(value, int) and abs(value) > MAX_SAFE_INTEGER:
+        raise ContractError("integer exceeds the interoperable safe range")
+    elif isinstance(value, list):
+        for item in value:
+            _check_tree(item, depth + 1)
+    elif isinstance(value, dict):
+        for key, item in value.items():
+            _check_tree(key, depth + 1)
+            _check_tree(item, depth + 1)
+
+
+def _check_encoded_size(value: Any) -> None:
+    try:
+        encoded = json.dumps(value, ensure_ascii=False, separators=(",", ":"), allow_nan=False).encode("utf-8")
+    except (UnicodeEncodeError, ValueError, TypeError) as error:
+        raise ContractError("payload is not valid interoperable JSON") from error
+    if len(encoded) > MAX_JSON_BYTES:
+        raise ContractError("JSON exceeds 100 KiB")
+
+
+def _walk_rationals(value: Any):
+    if isinstance(value, dict):
+        if set(value) == {"n", "d"} and all(type(value[k]) is int for k in ("n", "d")):
+            yield value
+        for child in value.values():
+            yield from _walk_rationals(child)
+    elif isinstance(value, list):
+        for child in value:
+            yield from _walk_rationals(child)
+
+
+def normalize_rationals(payload: dict[str, Any]) -> dict[str, Any]:
+    """Return an explicit draft copy with each rational reduced by its GCD."""
+    result = copy.deepcopy(payload)
+    for rational in _walk_rationals(result):
+        if rational["n"] <= 0 or rational["d"] <= 0:
+            raise ContractError("rational numerator and denominator must be positive")
+        factor = math.gcd(rational["n"], rational["d"])
+        rational["n"] //= factor
+        rational["d"] //= factor
+    return result
+
+
+def _fraction(rational: dict[str, int]) -> Fraction:
+    if math.gcd(rational["n"], rational["d"]) != 1:
+        raise ContractError("rational must be reduced before approval")
+    return Fraction(rational["n"], rational["d"])
+
+
+def _validate_url(value: str, label: str) -> None:
+    try:
+        parsed = urlsplit(value)
+        hostname = parsed.hostname
+        _ = parsed.port
+    except ValueError as error:
+        raise ContractError(f"{label} is not a valid HTTPS URL") from error
+    if parsed.scheme.lower() != "https" or not hostname or parsed.username is not None:
+        raise ContractError(f"{label} must be HTTPS without URL credentials")
+    if "\\" in value or any(ord(char) < 0x20 for char in value):
+        raise ContractError(f"{label} contains unsafe URL characters")
+
+
+def validate_recipe(payload: Any) -> dict[str, Any]:
+    _check_tree(payload)
+    _check_encoded_size(payload)
+    errors = sorted(_recipe_validator.iter_errors(payload), key=lambda error: list(error.absolute_path))
+    if errors:
+        raise ContractError("schema: " + "; ".join(error.message for error in errors[:8]))
+    recipe = payload["recipe"]
+    ingredient_groups = recipe["ingredientGroups"]
+    step_groups = recipe["instructionGroups"]
+    ingredients = [item for group in ingredient_groups for item in group["items"]]
+    steps = [step for group in step_groups for step in group["steps"]]
+    if len(ingredients) > MAX_INGREDIENTS:
+        raise ContractError("recipe exceeds 500 aggregate ingredients")
+    if len(steps) > MAX_STEPS:
+        raise ContractError("recipe exceeds 500 aggregate steps")
+    ingredient_ids = [item["id"] for item in ingredients]
+    step_ids = [item["id"] for item in steps]
+    if len(set(ingredient_ids)) != len(ingredient_ids):
+        raise ContractError("ingredient IDs must be unique")
+    if len(set(step_ids)) != len(step_ids):
+        raise ContractError("step IDs must be unique")
+    for rational in _walk_rationals(payload):
+        _fraction(rational)
+    for item in ingredients:
+        quantity = item["measurement"]["quantity"]
+        if quantity["kind"] == "range" and _fraction(quantity["min"]) > _fraction(quantity["max"]):
+            raise ContractError(f"ingredient range is inverted: {item['id']}")
+        package = item.get("packageSize", {}).get("measurement", {}).get("quantity")
+        if package and package["kind"] not in ("exact", "range"):
+            raise ContractError(f"package size must be numeric: {item['id']}")
+        if package and package["kind"] == "range" and _fraction(package["min"]) > _fraction(package["max"]):
+            raise ContractError(f"package size range is inverted: {item['id']}")
+    for step in steps:
+        refs = step.get("ingredientIds", [])
+        if len(refs) != len(set(refs)) or not set(refs) <= set(ingredient_ids):
+            raise ContractError(f"step ingredient references must be unique and resolve: {step['id']}")
+        duration = step.get("duration", {})
+        if "maxSeconds" in duration and duration["minSeconds"] > duration["maxSeconds"]:
+            raise ContractError(f"duration range is inverted: {step['id']}")
+        for temperature in step.get("temperatures", []):
+            if "max" in temperature and temperature["min"] > temperature["max"]:
+                raise ContractError(f"temperature range is inverted: {step['id']}")
+    for field in ("sourceUrl",):
+        if field in payload["provenance"]:
+            _validate_url(payload["provenance"][field], field)
+    for photo in recipe.get("photos", []):
+        if photo["kind"] == "external_url":
+            _validate_url(photo["reference"], "photo URL")
+        elif re.match(r"^(?:file:|/|\\\\|[A-Za-z]:[\\/])", photo["reference"], re.IGNORECASE):
+            raise ContractError("asset references must be opaque IDs, not paths")
+    return payload
+
+
+def validate_envelope(envelope: Any) -> dict[str, Any]:
+    _check_tree(envelope)
+    _check_encoded_size(envelope)
+    errors = list(_envelope_validator.iter_errors(envelope))
+    if errors:
+        raise ContractError("envelope: " + "; ".join(error.message for error in errors[:8]))
+    try:
+        if (
+            str(UUID(envelope["submissionId"])) != envelope["submissionId"].lower()
+            or not re.fullmatch(
+                r"[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}",
+                envelope["submissionId"],
+                re.IGNORECASE,
+            )
+        ):
+            raise ValueError("noncanonical UUID")
+    except ValueError as error:
+        raise ContractError("submissionId must be a canonical UUID") from error
+    validate_recipe(envelope["payload"])
+    return envelope
+
+
+def canonical_digest(payload: dict[str, Any]) -> str:
+    """SHA-256 of RFC 8785 canonical bytes for the validated payload only."""
+    validate_recipe(payload)
+    return hashlib.sha256(rfc8785.dumps(payload)).hexdigest()

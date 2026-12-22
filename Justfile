@@ -21,6 +21,7 @@ web:
 
 # Run deterministic local checks.
 test:
+    mise exec -- pnpm test:contract
     PYTHONPATH=services/api .venv/bin/pytest
 
 # Lint Python source and tests.

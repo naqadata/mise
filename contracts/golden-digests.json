@@ -1,0 +1,10 @@
+{
+  "algorithm": "SHA-256(RFC 8785 JCS UTF-8 bytes of payload)",
+  "vectors": [
+    {
+      "name": "synthetic-recipe-a",
+      "payload": "fixture-synthetic-a.json",
+      "digest": "a541d63ca1ccfc011d62c63c754c8cb95b46b2b0308e322393d1f591ca6ecab1"
+    }
+  ]
+}
