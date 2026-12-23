@@ -215,3 +215,24 @@ class RecipeStore:
             return [{**dict(row), "payload": json.loads(row["payload"])} for row in rows]
         finally:
             connection.close()
+
+    def taxonomy(self, query: str, limit: int) -> dict[str, list[str]]:
+        """Return only currently used, normalized category and tag suggestions."""
+        needle = _normalized(query)
+        connection = _connect(self.path)
+        try:
+            categories = connection.execute(
+                "SELECT DISTINCT category FROM recipe_metadata "
+                "WHERE category IS NOT NULL AND category <> '' "
+                "AND substr(category, 1, length(?)) = ? "
+                "ORDER BY category LIMIT ?",
+                (needle, needle, limit),
+            ).fetchall()
+            tags = connection.execute(
+                "SELECT DISTINCT value FROM recipe_metadata, json_each(recipe_metadata.tags) "
+                "WHERE value <> '' AND substr(value, 1, length(?)) = ? ORDER BY value LIMIT ?",
+                (needle, needle, limit),
+            ).fetchall()
+            return {"categories": [row[0] for row in categories], "tags": [row[0] for row in tags]}
+        finally:
+            connection.close()
