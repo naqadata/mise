@@ -61,3 +61,26 @@ test('opens a direct recipe link on desktop and presents missing recipe recovery
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   expect(errors).toEqual([]);
 });
+
+test('print view includes grouped ingredients and instructions regardless of selected mobile tab', async ({ page }, testInfo) => {
+  const errors = await mockApi(page);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto(`/?recipe=${record.id}`);
+  await page.getByRole('tab', { name: 'Instructions' }).click();
+  await page.emulateMedia({ media: 'print' });
+  const ingredients = page.locator('.detail-ingredients');
+  const instructions = page.locator('.detail-instructions');
+  await expect(ingredients).toBeVisible();
+  await expect(instructions).toBeVisible();
+  await expect(ingredients.getByRole('heading', { name: 'Ingredients' })).toBeVisible();
+  await expect(instructions.getByRole('heading', { name: 'Instructions' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Edit recipe' })).toBeHidden();
+  await expect(page.getByRole('button', { name: 'Print recipe' })).toBeHidden();
+  await expect(page.getByText('Item 27', { exact: false })).toBeVisible();
+  await expect(page.getByText('Synthetic instruction 28', { exact: false })).toBeVisible();
+  expect(await ingredients.locator('.detail-mobile-panel').evaluate(el => getComputedStyle(el).overflow)).toBe('visible');
+  await page.screenshot({ path: testInfo.outputPath('recipe-print-mobile.png'), fullPage: true });
+  const pdf = await page.pdf({ format: 'A4', printBackground: true });
+  expect(pdf.byteLength).toBeGreaterThan(1000);
+  expect(errors).toEqual([]);
+});
