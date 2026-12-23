@@ -1,4 +1,5 @@
 import { expect, test } from '@playwright/test';
+import { getDocument } from 'pdfjs-dist/legacy/build/pdf.mjs';
 
 const recipe = {
   title: 'Synthetic Test Supper', description: 'A sanitized browser fixture.', category: 'Dinner', cuisine: 'Test Kitchen',
@@ -80,7 +81,21 @@ test('print view includes grouped ingredients and instructions regardless of sel
   await expect(page.getByText('Synthetic instruction 28', { exact: false })).toBeVisible();
   expect(await ingredients.locator('.detail-mobile-panel').evaluate(el => getComputedStyle(el).overflow)).toBe('visible');
   await page.screenshot({ path: testInfo.outputPath('recipe-print-mobile.png'), fullPage: true });
-  const pdf = await page.pdf({ format: 'A4', printBackground: true });
-  expect(pdf.byteLength).toBeGreaterThan(1000);
+  for (const format of ['A4', 'Letter'] as const) {
+    const pdf = await page.pdf({ format, printBackground: true });
+    const document = await getDocument({ data: new Uint8Array(pdf), useSystemFonts: true }).promise;
+    expect(document.numPages).toBeGreaterThan(1);
+    const pageText: string[] = [];
+    for (let pageNumber = 1; pageNumber <= document.numPages; pageNumber++) {
+      const pdfPage = await document.getPage(pageNumber);
+      const content = await pdfPage.getTextContent();
+      pageText.push(content.items.map(item => 'str' in item ? item.str : '').join(' '));
+    }
+    const normalize = (value: string) => value.replace(/\s+/g, '').toLocaleLowerCase();
+    const text = normalize(pageText.join(' '));
+    for (const expected of ['Ingredients', 'Instructions', 'For the bowl', 'Item 0', 'Item 27', 'Prepare', 'Synthetic instruction 1', 'Synthetic instruction 28', 'Synthetic note, separate from instructions.']) expect(text).toContain(normalize(expected));
+    for (const control of ['Edit recipe', 'Print recipe', 'Delete recipe', 'Export JSON']) expect(text).not.toContain(normalize(control));
+    expect(normalize(pageText.at(-1) || '')).toContain(normalize('Synthetic instruction 28'));
+  }
   expect(errors).toEqual([]);
 });

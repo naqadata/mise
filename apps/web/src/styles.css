@@ -376,10 +376,10 @@ textarea::placeholder { color: var(--muted); opacity: 1; }
   .sidebar, .mobile-header, .mobile-nav, .workspace-heading, .detail-back, .detail-actions, .detail-mobile-tabs, .lifecycle-dialog, .workspace footer { display: none !important; }
   .recipe-detail-header { padding: 0 0 10mm; }
   .recipe-detail-header h1 { font-size: 28pt; }
-  .recipe-detail-columns { display: grid !important; grid-template-columns: minmax(0, .8fr) minmax(0, 1.5fr); gap: 12mm; }
+  .recipe-detail-columns { display: grid !important; grid-template-columns: minmax(0, 1fr); gap: 8mm; }
   .detail-section, .detail-section.selected { display: block !important; position: static; min-width: 0; }
   .detail-mobile-panel { height: auto; min-height: 0; max-height: none; overflow: visible; padding: 0; }
-  .detail-group, .ingredient-list li, .instruction-list li, .detail-notes, .recipe-provenance { break-inside: avoid; }
+  .ingredient-list li, .instruction-list li, .detail-notes { break-inside: avoid; }
   .detail-section > h2, .detail-notes h2 { font-size: 16pt; }
   .recipe-provenance { display: none; }
   a { color: inherit; text-decoration: none; }
