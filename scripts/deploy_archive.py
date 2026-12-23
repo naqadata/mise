@@ -6,9 +6,9 @@ create an empty staging directory inaccessible to untrusted concurrent writers.
 
 from __future__ import annotations
 
-import shutil
 import tarfile
 from pathlib import Path, PurePosixPath
+from typing import BinaryIO
 
 MAX_FILES = 10000
 MAX_FILE_BYTES = 32 * 1024 * 1024
@@ -19,6 +19,25 @@ SOURCE_TREES = {"apps/web", "services/api/mise_api", "contracts"}
 
 class ArchiveError(ValueError):
     pass
+
+
+def copy_member(source: BinaryIO, output: BinaryIO, declared_size: int, total: int) -> int:
+    """Copy while enforcing limits on bytes returned, not just archive headers."""
+    actual = 0
+    while True:
+        remaining = min(MAX_FILE_BYTES - actual, MAX_TOTAL_BYTES - total - actual)
+        chunk = source.read(min(1024 * 1024, remaining + 1))
+        if not chunk:
+            break
+        actual += len(chunk)
+        if actual > MAX_FILE_BYTES or total + actual > MAX_TOTAL_BYTES:
+            raise ArchiveError("extracted data exceeds staging size limit")
+        if actual > declared_size:
+            raise ArchiveError("extracted data exceeds declared member size")
+        output.write(chunk)
+    if actual != declared_size:
+        raise ArchiveError("extracted data does not match declared member size")
+    return total + actual
 
 
 def allowed_path(name: str, is_dir: bool) -> bool:
@@ -54,8 +73,9 @@ def unpack(archive: Path, destination: Path) -> None:
                     raise ArchiveError(f"disallowed archive entry: {entry.name!r}")
                 if entry.size < 0 or entry.size > MAX_FILE_BYTES:
                     raise ArchiveError("file exceeds staging size limit")
-                total += entry.size
-                if total > MAX_TOTAL_BYTES:
+                if entry.isdir() and entry.size:
+                    raise ArchiveError("directory contains data")
+                if total + entry.size > MAX_TOTAL_BYTES:
                     raise ArchiveError("archive exceeds staging size limit")
                 target = destination.joinpath(*PurePosixPath(name).parts)
                 if entry.isdir():
@@ -66,7 +86,7 @@ def unpack(archive: Path, destination: Path) -> None:
                     if source is None:
                         raise ArchiveError("unable to read archive member")
                     with target.open("xb") as output:
-                        shutil.copyfileobj(source, output, length=1024 * 1024)
+                        total = copy_member(source, output, entry.size, total)
                     target.chmod(0o600)
     except (tarfile.TarError, OSError, EOFError) as error:
         raise ArchiveError(f"unable to stage archive: {error}") from error

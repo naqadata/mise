@@ -65,3 +65,11 @@ def test_rejects_stale_main_and_unmerged_revisions() -> None:
 def test_rejects_noncanonical_sha() -> None:
     with pytest.raises(EligibilityError, match="full lowercase"):
         validate(RUN, SHA, [PULL], "a" * 12)
+
+
+def test_uses_main_merge_commit_not_pull_request_head() -> None:
+    # Mise currently merges PRs with a distinct two-parent merge commit.
+    pull = {**PULL, "head": {"sha": "b" * 40}}
+    validate(RUN, SHA, [pull], SHA)
+    with pytest.raises(EligibilityError, match="merged pull request"):
+        validate(RUN, SHA, [{**pull, "merge_commit_sha": "b" * 40}], SHA)
