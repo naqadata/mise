@@ -18,6 +18,9 @@ for key in ("MISE_UID", "MISE_GID", "MISE_BACKUP_RETENTION", "MISE_HTTP_PORT"):
     value = required(key)
     if not value.isdecimal() or int(value) < 1 or (key == "MISE_HTTP_PORT" and int(value) > 65535):
         raise SystemExit(f"{key} must be a valid positive integer")
+retired_ports = [item.strip() for item in os.environ.get("MISE_RETIRED_LISTENER_PORTS", "").split(",") if item.strip()]
+if any(not item.isdecimal() or not 1 <= int(item) <= 65535 or int(item) == int(os.environ["MISE_HTTP_PORT"]) for item in retired_ports):
+    raise SystemExit("MISE_RETIRED_LISTENER_PORTS must contain valid ports different from MISE_HTTP_PORT")
 try:
     address = ipaddress.ip_address(required("MISE_BIND_ADDRESS"))
 except ValueError as error:

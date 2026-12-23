@@ -46,6 +46,15 @@ def test_private_config_accepts_exact_http_host_and_origins(tmp_path: Path) -> N
     assert result.returncode == 0, result.stderr
 
 
+def test_private_config_accepts_empty_retired_ports_and_rejects_active_listener(tmp_path: Path) -> None:
+    env = valid_env(tmp_path)
+    assert check(env).returncode == 0
+    env["MISE_RETIRED_LISTENER_PORTS"] = "8080"
+    result = check(env)
+    assert result.returncode != 0
+    assert "different from MISE_HTTP_PORT" in result.stderr
+
+
 def test_private_config_rejects_https_or_wildcard_origin(tmp_path: Path) -> None:
     env = valid_env(tmp_path)
     env["MISE_ALLOWED_ORIGINS"] = "https://mise.home.arpa:8080"
