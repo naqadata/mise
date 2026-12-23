@@ -76,6 +76,22 @@ def test_invalid_bounded_and_origin_requests(api: TestClient) -> None:
     assert api.delete(missing, headers={**ORIGIN, 'if-match': '1'}).status_code == 400
 
 
+def test_taxonomy_suggestions_are_normalized_currently_used_and_bounded(api: TestClient) -> None:
+    original = payload()
+    created = api.post('/api/recipes', json=original, headers=ORIGIN)
+    assert created.status_code == 201
+    taxonomy = api.get('/api/taxonomy')
+    assert taxonomy.status_code == 200
+    assert taxonomy.headers['cache-control'] == 'no-store'
+    assert taxonomy.json() == {'categories': ['main dish'], 'tags': ['café', 'dinner']}
+    assert api.get('/api/taxonomy?query=%20CAFE%CC%81%20').json()['tags'] == ['café']
+    assert api.get('/api/taxonomy?query=DIN').json()['tags'] == ['dinner']
+    assert api.get('/api/taxonomy?limit=101').status_code == 422
+    deleted = api.delete(created.headers['location'], headers={**ORIGIN, 'if-match': '"1"'})
+    assert deleted.status_code == 204
+    assert api.get('/api/taxonomy').json() == {'categories': [], 'tags': []}
+
+
 def test_concurrent_updates_only_one_succeeds(api: TestClient) -> None:
     url = api.post('/api/recipes', json=payload(), headers=ORIGIN).headers['location']
     def update(_):
