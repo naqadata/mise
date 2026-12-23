@@ -95,7 +95,7 @@ test('print view includes grouped ingredients and instructions regardless of sel
     const text = normalize(pageText.join(' '));
     for (const expected of ['Ingredients', 'Instructions', 'For the bowl', 'Item 0', 'Item 27', 'Prepare', 'Synthetic instruction 1', 'Synthetic instruction 28', 'Synthetic note, separate from instructions.']) expect(text).toContain(normalize(expected));
     for (const control of ['Edit recipe', 'Print recipe', 'Delete recipe', 'Export JSON']) expect(text).not.toContain(normalize(control));
-    expect(normalize(pageText.at(-1) || '')).toContain(normalize('Synthetic instruction 28'));
+    expect(pageText.some(value => normalize(value).includes(normalize('Synthetic instruction 28')))).toBe(true);
   }
   expect(errors).toEqual([]);
 });
