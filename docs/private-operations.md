@@ -8,6 +8,8 @@ The cookbook is served over HTTP on one explicitly configured private LAN addres
 
 The application binds only to the configured address and uses exact `Host` and HTTP `Origin` allowlists. Docker forwarding rules additionally restrict the published port to the configured trusted IPv4 network and LAN interface. No database port is published, and no IPv6 listener is created. Verify these controls on the target host instead of relying only on configuration checks.
 
+The deployed owner operation checks the Site-provided authenticated principal against the configured owner. Live tests rejected machine credentials and a synthetic identity header for MCP; spoofing the actual owner identifier has not been independently verified. The platform must protect that identity header for the owner boundary to hold. Router inspection found no public forwarding, DMZ or UPnP exposure, but an independent Internet-side reachability probe has not been completed. Retain these limitations in the deployment review.
+
 ## Initial provisioning
 
 1. Prepare dedicated host-local parent directories and a trusted configuration file based on `deploy/private.env.example`. As root, run `sh scripts/private-deploy.sh init` with `MISE_CONFIG_FILE` set (or `just private-init` when Just is installed); it creates missing database, asset, snapshot and secret directories and checks existing ownership and permissions without changing them. Install the platform service token as `siwc` and the independent importer token as `importer-token` in the secret directory, readable by the importer without group/other write permission.
