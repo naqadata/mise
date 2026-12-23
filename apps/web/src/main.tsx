@@ -2,6 +2,7 @@ import { StrictMode, useEffect, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import './styles.css';
 import { ImportRecipe } from './ImportRecipe';
+import { Field } from './components/ui';
 
 type Health = { status: string; service: string };
 type ConnectionState = 'checking' | 'online' | 'offline';
@@ -88,9 +89,8 @@ function App() {
           {section === 'cookbook' && <button className="new-recipe" onClick={() => document.querySelector('#recipe-json')?.scrollIntoView({ behavior: 'smooth' })}>New recipe</button>}
         </div>
         {section === 'cookbook' ? <>
-          <label className="search-field">Search your recipes
-            <input type="search" placeholder="Search recipes…" value={query} onChange={event => setQuery(event.target.value)} />
-          </label>
+          <Field className="search-field" id="recipe-search" label="Search your recipes" type="search"
+            placeholder="Search recipes…" value={query} onChange={event => setQuery(event.target.value)} />
           <p className="empty-state">Your cookbook is ready for its first recipe.</p>
           <section className="status-card" aria-labelledby="status-heading" aria-live="polite">
             <div className={`status-mark status-${state}`} aria-hidden="true" />
