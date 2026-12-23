@@ -91,3 +91,15 @@ private-verify-snapshot id:
 # Stop the API and importer, restore a verified snapshot, then restart them.
 private-restore-snapshot id:
     sh scripts/private-deploy.sh restore-snapshot {{quote(id)}}
+
+# Deploy latest reviewed origin/main or an explicit reviewed VERSION to HOST.
+deploy host='' version='':
+    mise exec -- python scripts/deploy.py deploy {{quote(host)}} {{quote(version)}}
+
+# Report the actual running release, API health and importer state on HOST.
+deploy-status host='':
+    mise exec -- python scripts/deploy.py status {{quote(host)}}
+
+# Restore the previous compatible immutable image on HOST.
+deploy-rollback host='':
+    mise exec -- python scripts/deploy.py rollback {{quote(host)}}
