@@ -28,7 +28,7 @@ for (const viewport of [
     await expect(page.getByRole('heading', { name: 'Categories', level: 1 })).toBeVisible();
     await page.getByRole('button', { name: 'Cookbook' }).last().click();
     await page.getByRole('button', { name: 'New recipe' }).click();
-    await expect(page.getByLabel('Recipe JSON')).toBeInViewport();
+    await expect(page.getByRole('heading', { name: 'New recipe' })).toBeVisible();
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
     await page.screenshot({ path: testInfo.outputPath(`${viewport.name}.png`), fullPage: true });
     expect(errors).toEqual([]);
