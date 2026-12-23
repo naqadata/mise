@@ -6,6 +6,7 @@ set -eu
 case "$MISE_CONFIG_FILE" in /*) ;; *) echo 'MISE_CONFIG_FILE must be absolute' >&2; exit 1;; esac
 test -f "$MISE_CONFIG_FILE" || { echo 'Configuration file not found' >&2; exit 1; }
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
+COMPOSE_ROOT=${MISE_COMPOSE_DIR:-$ROOT}
 set -a
 . "$MISE_CONFIG_FILE"
 set +a
@@ -13,16 +14,18 @@ if [ "${1:-}" = init ]; then
   exec python3 "$ROOT/scripts/init-private-dirs.py"
 fi
 python3 "$ROOT/scripts/check-private-config.py"
-compose() { docker compose -f "$ROOT/compose.private.yaml" -f "$ROOT/compose.importer.yaml" --profile importer "$@"; }
+compose() { docker compose -f "$COMPOSE_ROOT/compose.private.yaml" -f "$COMPOSE_ROOT/compose.importer.yaml" --profile importer "$@"; }
 publish_services() {
-  compose config --quiet
+  image=${1:-}
+  if [ -n "$image" ]; then MISE_IMAGE="$image" compose config --quiet; else compose config --quiet; fi
   sh "$ROOT/scripts/private-firewall.sh"
-  compose up -d --no-build --remove-orphans
+  if [ -n "$image" ]; then MISE_IMAGE="$image" compose up -d --no-build --remove-orphans; else compose up -d --no-build --remove-orphans; fi
 }
 case "${1:-}" in
   validate) compose config --quiet ;;
   update)
-    publish_services
+    test "$#" -le 2 || { echo 'usage: private-deploy.sh update [immutable image tag]' >&2; exit 1; }
+    publish_services "${2:-}"
     ;;
   status) compose ps ;;
   snapshot) compose run --rm --no-deps api python -m mise_api.backup create ;;
