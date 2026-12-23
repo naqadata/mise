@@ -16,7 +16,7 @@ concurrency:
 jobs:
   quality:
     name: quality
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.MISE_SELF_HOSTED_ENABLED == 'true' && (github.event_name == 'push' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.login == github.repository_owner)) && fromJSON('["self-hosted", "mise-ci"]') || 'ubuntu-latest' }}
     timeout-minutes: 20
     steps:
       - name: Check out source
@@ -45,7 +45,11 @@ jobs:
 
       - name: Verify cookbook themes in Chromium
         run: |
-          mise exec -- pnpm --filter @mise/web exec playwright install --with-deps --only-shell chromium
+          if [ "$RUNNER_ENVIRONMENT" = self-hosted ]; then
+            mise exec -- pnpm --filter @mise/web exec playwright install --only-shell chromium
+          else
+            mise exec -- pnpm --filter @mise/web exec playwright install --with-deps --only-shell chromium
+          fi
           mise exec -- pnpm --filter @mise/web exec playwright test
 
       - name: Check Compose boundaries
@@ -57,3 +61,10 @@ jobs:
       - name: Stop isolated Compose project
         if: always()
         run: just compose-down
+
+      - name: Clean self-hosted workspace
+        if: always() && runner.environment == 'self-hosted'
+        run: |
+          if [ -n "$GITHUB_WORKSPACE" ] && [ -d "$GITHUB_WORKSPACE" ]; then
+            find "$GITHUB_WORKSPACE" -mindepth 1 -maxdepth 1 -exec rm -rf -- {} +
+          fi
