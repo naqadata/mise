@@ -3,7 +3,14 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <meta name="theme-color" content="#f5f2e9" />
+    <meta name="color-scheme" content="light dark" />
+    <script>
+      // Apply the saved scheme before the first paint. System is the CSS default.
+      try {
+        const theme = localStorage.getItem('mise.theme');
+        if (theme === 'light' || theme === 'dark') document.documentElement.dataset.theme = theme;
+      } catch { /* Storage can be unavailable in a private browsing context. */ }
+    </script>
     <title>Mise</title>
   </head>
   <body>

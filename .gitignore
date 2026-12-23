@@ -19,3 +19,4 @@ dist/
 .local/
 
 relay/validators.generated.cjs
+/apps/web/test-results/

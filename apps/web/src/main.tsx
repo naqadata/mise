@@ -8,6 +8,18 @@ type Health = { status: string; service: string };
 type ConnectionState = 'checking' | 'online' | 'offline';
 
 function App() {
+  const [theme, setTheme] = useState(document.documentElement.dataset.theme ?? 'system');
+
+  function changeTheme(value: string) {
+    if (value === 'system') delete document.documentElement.dataset.theme;
+    else document.documentElement.dataset.theme = value;
+    setTheme(value);
+    try {
+      if (value === 'system') localStorage.removeItem('mise.theme');
+      else localStorage.setItem('mise.theme', value);
+    } catch { /* The selection still applies in this tab when storage is unavailable. */ }
+  }
+
   const [state, setState] = useState<ConnectionState>('checking');
   const [health, setHealth] = useState<Health | null>(null);
 
@@ -41,7 +53,14 @@ function App() {
     <main className="page-shell">
       <header className="topbar">
         <a className="wordmark" href="/" aria-label="Mise home">mise<span>.</span></a>
-        <span className="environment-label">LOCAL WORKSPACE</span>
+        <label className="theme-control">
+          Theme
+          <select value={theme} onChange={(event) => changeTheme(event.target.value)}>
+            <option value="system">System</option>
+            <option value="light">Light</option>
+            <option value="dark">Dark</option>
+          </select>
+        </label>
       </header>
       <section className="intro" aria-labelledby="page-title">
         <p className="eyebrow">YOUR KITCHEN, IN ORDER</p>

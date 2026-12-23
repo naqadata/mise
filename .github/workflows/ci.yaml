@@ -43,6 +43,11 @@ jobs:
       - name: Build frontend
         run: just build
 
+      - name: Verify cookbook themes in Chromium
+        run: |
+          mise exec -- pnpm --filter @mise/web exec playwright install --with-deps --only-shell chromium
+          mise exec -- pnpm --filter @mise/web exec playwright test
+
       - name: Check Compose boundaries
         run: just compose-check && just compose-prod-check && just importer-compose-check
 
