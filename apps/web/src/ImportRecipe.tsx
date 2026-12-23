@@ -1,3 +1,4 @@
+import { Button, Card, Loading, Notice } from './components/ui';
 import { useState } from 'react';
 
 type Group<T> = { name?: string } & T;
@@ -41,7 +42,7 @@ export function ImportRecipe() {
   }
   function cancel() { setText(''); setPreview(null); setConfirmed(false); setResult(null); setMessage('Import cancelled. Nothing was saved.'); }
 
-  return <section className="import-card" aria-labelledby="import-heading">
+  return <Card className="import-card" aria-labelledby="import-heading" aria-busy={busy}>
     <p className="eyebrow">MANUAL IMPORT</p>
     <h2 id="import-heading">Import a recipe</h2>
     <p>Paste a portable Mise v1 recipe JSON document, then review it before saving.</p>
@@ -49,10 +50,10 @@ export function ImportRecipe() {
     <textarea id="recipe-json" value={text} disabled={busy} spellCheck={false} onChange={(event) => {
       setText(event.target.value); setPreview(null); setConfirmed(false); setResult(null); setMessage('');
     }} placeholder="Paste recipe JSON here" />
-    <div className="actions"><button type="button" disabled={busy || !text.trim()} onClick={inspect}>Preview recipe</button>
-      <button type="button" className="secondary" disabled={busy || !text} onClick={cancel}>Cancel</button></div>
-    {message && <p role="alert" className="notice">{message}</p>}
-    {result && result.status !== 'duplicate' && <p role="status" className="notice">{result.status === 'replayed' ? 'This submission was already processed.' : 'Recipe saved.'}</p>}
+    <div className="actions"><Button type="button" disabled={busy || !text.trim()} onClick={inspect}>{busy ? <Loading label="Previewing recipe" /> : 'Preview recipe'}</Button>
+      <Button type="button" className="secondary" disabled={busy || !text} onClick={cancel}>Cancel</Button></div>
+    {message && <Notice tone="error" className="notice">{message}</Notice>}
+    {result && result.status !== 'duplicate' && <Notice tone="success" className="notice">{result.status === 'replayed' ? 'This submission was already processed.' : 'Recipe saved.'}</Notice>}
     {preview && <div className="preview" aria-labelledby="preview-heading">
       <h3 id="preview-heading">Review: {preview.payload.recipe.title}</h3>
       <p>Review every field, including quantities, instructions, notes and source details.</p>
@@ -72,8 +73,8 @@ export function ImportRecipe() {
       {preview.duplicate && <p className="notice" role="status">An identical recipe already exists: {preview.duplicate.title}. You can cancel or deliberately save another copy.</p>}
       <label className="consent"><input type="checkbox" checked={confirmed} disabled={busy} onChange={(event) => setConfirmed(event.target.checked)} />
         I reviewed this recipe. It is complete and clear, and I approve saving it as shown.</label>
-      <div className="actions"><button type="button" disabled={busy || !confirmed} onClick={() => save(Boolean(preview.duplicate))}>{preview.duplicate ? 'Save another copy' : 'Save recipe as shown'}</button>
-        <button type="button" className="secondary" disabled={busy} onClick={cancel}>Cancel import</button></div>
+      <div className="actions"><Button type="button" disabled={busy || !confirmed} onClick={() => save(Boolean(preview.duplicate))}>{busy ? <Loading label="Saving recipe" /> : preview.duplicate ? 'Save another copy' : 'Save recipe as shown'}</Button>
+        <Button type="button" className="secondary" disabled={busy} onClick={cancel}>Cancel import</Button></div>
     </div>}
-  </section>;
+  </Card>;
 }
