@@ -16,7 +16,8 @@ def test_private_restore_stops_services_before_restore_and_restarts_after_succes
     conf.write_text(
         "MISE_PROJECT_NAME=mise-test\nMISE_IMAGE=mise:test\n"
         "MISE_UID=10001\nMISE_GID=10001\nMISE_BIND_ADDRESS=192.168.10.2\n"
-        "MISE_HTTP_PORT=8080\nMISE_HOSTNAME=mise.home.arpa\n"
+        "MISE_HTTP_PORT=8080\nMISE_RETIRED_LISTENER_PORTS=''\n"
+        "MISE_TRUSTED_CIDR=192.168.10.0/24\nMISE_LAN_INTERFACE=eth0\nMISE_HOSTNAME=mise.home.arpa\n"
         "MISE_ALLOWED_HOSTS=mise.home.arpa,192.168.10.2\n"
         "MISE_ALLOWED_ORIGINS=http://mise.home.arpa:8080\n"
         "MISE_RELAY_ORIGIN=https://relay.example.invalid\nMISE_BACKUP_RETENTION=30\n"
@@ -26,10 +27,18 @@ def test_private_restore_stops_services_before_restore_and_restarts_after_succes
     docker = tmp_path / "docker"
     log = tmp_path / "docker-calls"
     docker.write_text(
-        '#!/bin/sh\nprintf "%s\\n" "$*" >> "$PRIVATE_TEST_LOG"\n'
+        '#!/bin/sh\nprintf "docker %s\\n" "$*" >> "$PRIVATE_TEST_LOG"\n'
         'if [ "${PRIVATE_TEST_FAIL:-0}" = 1 ]; then case "$*" in *restore*) exit 23;; esac; fi\n'
     )
     docker.chmod(0o755)
+    iptables = tmp_path / "iptables"
+    iptables.write_text(
+        "#!/bin/sh\nprintf 'iptables %s\\n' \"$*\" >> \"$PRIVATE_TEST_LOG\"\n"
+        "[ \"$1\" = '-nL' ] && exit 0\n"
+        "[ \"$1\" = '-C' ] && [ \"${PRIVATE_FAIL_FIREWALL:-0}\" = '1' ] && exit 1\n"
+        "exit 0\n"
+    )
+    iptables.chmod(0o755)
     env = {**os.environ, "PATH": f"{tmp_path}:{os.environ['PATH']}",
            "MISE_CONFIG_FILE": str(conf), "PRIVATE_TEST_LOG": str(log)}
     subprocess.run(
@@ -40,10 +49,15 @@ def test_private_restore_stops_services_before_restore_and_restarts_after_succes
         text=True,
     )
     calls = log.read_text().splitlines()
-    assert len(calls) == 3
-    assert "stop api importer" in calls[0]
-    assert "run --rm --no-deps api python -m mise_api.backup restore --confirm-stopped snapshot-20261222T123456789012Z-12345678" in calls[1]
-    assert "up -d --no-build --remove-orphans" in calls[2]
+    docker_calls = [line for line in calls if line.startswith("docker ")]
+    assert len(docker_calls) == 4
+    assert "stop api importer" in docker_calls[0]
+    assert "run --rm --no-deps api python -m mise_api.backup restore --confirm-stopped snapshot-20261222T123456789012Z-12345678" in docker_calls[1]
+    assert "config --quiet" in docker_calls[2]
+    assert "up -d --no-build --remove-orphans" in docker_calls[3]
+    firewall_verifications = [index for index, line in enumerate(calls) if line.startswith("iptables -C DOCKER-USER")]
+    assert len(firewall_verifications) == 4
+    assert max(firewall_verifications) < calls.index(docker_calls[3])
     failed_log = tmp_path / "failed-restore-calls"
     env["PRIVATE_TEST_LOG"] = str(failed_log)
     env["PRIVATE_TEST_FAIL"] = "1"
@@ -56,9 +70,27 @@ def test_private_restore_stops_services_before_restore_and_restarts_after_succes
     )
     assert result.returncode == 23
     failed_calls = failed_log.read_text().splitlines()
-    assert len(failed_calls) == 2
-    assert "stop api importer" in failed_calls[0]
-    assert "restore --confirm-stopped" in failed_calls[1]
+    failed_docker_calls = [line for line in failed_calls if line.startswith("docker ")]
+    assert len(failed_docker_calls) == 2
+    assert "stop api importer" in failed_docker_calls[0]
+    assert "restore --confirm-stopped" in failed_docker_calls[1]
+
+    blocked_log = tmp_path / "blocked-listener-calls"
+    env["PRIVATE_TEST_LOG"] = str(blocked_log)
+    env.pop("PRIVATE_TEST_FAIL")
+    env["PRIVATE_FAIL_FIREWALL"] = "1"
+    result = subprocess.run(
+        ["sh", "scripts/private-deploy.sh", "restore-snapshot", "snapshot-20261222T123456789012Z-12345678"],
+        env=env,
+        check=False,
+        capture_output=True,
+        text=True,
+    )
+    assert result.returncode != 0
+    blocked_calls = blocked_log.read_text().splitlines()
+    assert any(line.startswith("docker ") and "restore --confirm-stopped" in line for line in blocked_calls)
+    assert any(line.startswith("iptables -C DOCKER-USER") for line in blocked_calls)
+    assert not any(line.startswith("docker ") and " up -d " in line for line in blocked_calls)
 
 
 def test_private_update_verifies_firewall_before_publishing_compose_listener(tmp_path: Path) -> None:

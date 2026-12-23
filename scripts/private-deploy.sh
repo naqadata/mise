@@ -14,12 +14,15 @@ if [ "${1:-}" = init ]; then
 fi
 python3 "$ROOT/scripts/check-private-config.py"
 compose() { docker compose -f "$ROOT/compose.private.yaml" -f "$ROOT/compose.importer.yaml" --profile importer "$@"; }
+publish_services() {
+  compose config --quiet
+  sh "$ROOT/scripts/private-firewall.sh"
+  compose up -d --no-build --remove-orphans
+}
 case "${1:-}" in
   validate) compose config --quiet ;;
   update)
-    compose config --quiet
-    sh "$ROOT/scripts/private-firewall.sh"
-    compose up -d --no-build --remove-orphans
+    publish_services
     ;;
   status) compose ps ;;
   snapshot) compose run --rm --no-deps api python -m mise_api.backup create ;;
@@ -28,7 +31,7 @@ case "${1:-}" in
     test "$#" -eq 2 || { echo 'snapshot ID required' >&2; exit 1; }
     compose stop api importer
     compose run --rm --no-deps api python -m mise_api.backup restore --confirm-stopped "$2"
-    compose up -d --no-build --remove-orphans
+    publish_services
     ;;
   *) echo 'usage: private-deploy.sh init|validate|update|status|snapshot|verify-snapshot ID|restore-snapshot ID' >&2; exit 1 ;;
 esac
