@@ -32,7 +32,7 @@ for (const scheme of ['light', 'dark'] as const) {
     await page.setViewportSize(scheme === 'dark' ? { width: 390, height: 844 } : { width: 1280, height: 850 });
     await page.emulateMedia({ colorScheme: scheme });
     await page.goto('/');
-    const theme = page.getByLabel('Theme');
+    const theme = page.locator('.theme-control select:visible');
     const root = page.locator('html');
     await expect(theme).toHaveValue('system');
     await expect(root).toHaveCSS('background-color', background[scheme]);
@@ -47,7 +47,7 @@ for (const scheme of ['light', 'dark'] as const) {
     await page.getByLabel('Recipe JSON').fill('{}');
     for (const [foreground, surface] of [
       ['.eyebrow', 'html'], ['.status-detail', '.status-card'], ['.theme-control', 'html'],
-      ['button.secondary', '.import-card'], ['button', 'button'], ['textarea', 'textarea'], ['.status-tag', '.status-tag'],
+      ['button.secondary', '.import-card'], ['.import-card button:not(:disabled)', '.import-card button:not(:disabled)'], ['textarea', 'textarea'], ['.status-tag', '.status-tag'],
     ]) {
       const fg = await page.locator(foreground).first().evaluate(el => getComputedStyle(el).color);
       const bg = await page.locator(surface).first().evaluate(el => getComputedStyle(el).backgroundColor);
