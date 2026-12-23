@@ -17,7 +17,7 @@ just web
 
 The API listens on `127.0.0.1:8000`; its health route is `http://127.0.0.1:8000/api/health`. Vite listens on `127.0.0.1:5173`.
 
-Run `just` to list command families. See [developer commands](docs/developer-commands.md) for validation and [local Compose](docs/local-compose.md) for isolated container configuration and LAN boundaries.
+Run `just` to list command families. See [developer commands](docs/developer-commands.md) for validation, [local Compose](docs/local-compose.md) for isolated container configuration and LAN boundaries, and [production VM operations](docs/production-vm.md) for the private deployment migration.
 
 ## Research references
 

@@ -12,9 +12,10 @@ Commands are grouped by purpose in the Justfile. Run `just` to list them.
 | Build | `just build` | Build the React/Vite web assets. |
 | Local containers | `just compose-init`, `just compose-check`, `just compose-up`, `just compose-smoke`, `just compose-down` | Initialize ignored local paths, validate, and smoke the loopback-only Compose service. |
 | Production config | `just compose-prod-check` | Render the production overlay only; it does not deploy. |
+| Private deployment | `just deploy HOST VERSION`, `just deploy-status HOST`, `just deploy-rollback HOST` | Deploy an explicit reviewed revision, inspect the managed private release or roll back a compatible image. See [production VM operations](production-vm.md). |
 | Backup and recovery | `python -m mise_api.backup create|verify|restore` | Create immutable local SQLite snapshots, verify checksums, or restore after the API and importer have stopped. See [backup and restore](backup-restore.md). |
 
-Local tests use in-memory HTTP clients and checked-in sanitized fixtures. Bootstrap and health checks do not create a database. Compose paths are described in [local Compose](local-compose.md); the default published port is loopback-only. Do not change Malcolm or bind to a LAN/public interface before the paths and network choices are confirmed.
+Local tests use in-memory HTTP clients and checked-in sanitized fixtures. Bootstrap and health checks do not create a database. Compose paths are described in [local Compose](local-compose.md); the default published port is loopback-only. Private production deployment requires an owner-reviewed host-local configuration and verified LAN path. See [production VM operations](production-vm.md); this repository does not authorize public ingress or destructive cleanup of the old runtime.
 
 ## Pull request gates
 
