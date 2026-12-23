@@ -17,7 +17,8 @@ standard Hyper-V cmdlets and is safe to run first without `-Provision`:
 script_win=$(wslpath -w "$PWD/scripts/provision-mise-prod.ps1")
 powershell.exe -NoLogo -NoProfile -File "$script_win" \
   -StorageRoot 'host-local-existing-directory' \
-  -SwitchName 'reviewed-switch-name'
+  -SwitchName 'mise-prod-lan' \
+  -StaticMacAddress '12HEXCHARS'
 ```
 
 Choose an existing host directory and switch only after reviewing the
@@ -28,16 +29,32 @@ refuses internal switches, including an internal Default Switch, because
 those do not directly provide LAN client reachability.
 
 If a dedicated External switch does not already exist, the host-side
-configuration is a separate, owner-approved operation. Create a new switch
-named `mise-prod-lan` on the selected physical Ethernet adapter, with
-management OS connectivity enabled. Do not bind it to a VPN, WSL, Default
-Switch or another virtual adapter, and do not change an existing switch or VM
-assignment. Hyper-V will rebind the selected physical NIC and replace its host
-IP binding with a management vNIC. Expect a temporary interruption to Ethernet,
-SSH, VPN routes and dependent host connections; a remote SSH session may not
-recover automatically. Confirm an alternate local management path and an
-approved maintenance window before applying this change. Keep WAN forwarding
-disabled.
+configuration is a separate, owner-approved operation. Before applying it,
+capture the current physical adapter and IP configuration, default routes,
+DNS, VPN adapter states, all switch definitions, every VM network adapter's
+switch assignment, and existing portproxy rules in a private operations
+record. Do not commit those host-specific values. Record the rollback command
+before proceeding:
+
+```powershell
+# Create only the new switch; use the verified physical Ethernet adapter name.
+New-VMSwitch -Name 'mise-prod-lan' -NetAdapterName '<physical Ethernet adapter>' -AllowManagementOS $true
+
+# Physical-console rollback, if needed before provisioning mise-prod.
+Remove-VMSwitch -Name 'mise-prod-lan'
+```
+
+Do not bind it to a VPN, WSL, Default Switch or another virtual adapter, and
+do not change an existing switch or VM assignment. Hyper-V will rebind the
+selected physical NIC and replace its host IP binding with a management vNIC.
+Expect a temporary interruption to Ethernet, SSH, VPN routes and dependent
+host connections; a remote SSH session may not recover automatically. Use the
+physical console during the change. If connectivity is lost, stop remote
+changes and use the console to remove only `mise-prod-lan`; compare the
+restored physical adapter, IP, DNS and routes with the pre-change record and
+restore those captured settings only if Windows did not restore them. Never
+remove either pre-existing switch or alter another VM assignment. Keep WAN
+forwarding disabled.
 
 After the owner approves and the dedicated External switch is in place, reserve
 a stable private LAN address for the VM's virtual NIC in the LAN DHCP service.
@@ -52,18 +69,26 @@ After capacity and networking are verified, explicitly provision the VM:
 ```sh
 powershell.exe -NoLogo -NoProfile -File "$script_win" \
   -StorageRoot 'host-local-existing-directory' \
-  -SwitchName 'reviewed-external-switch' -Provision
+  -SwitchName 'mise-prod-lan' -StaticMacAddress '12HEXCHARS' -Provision
 ```
 
 The script creates only `mise-prod`, powered off, with two vCPUs, 2–4 GiB
 dynamic memory and one 60 GiB dynamic VHDX under the selected root. It sets
 Generation 2 and Ubuntu-compatible Secure Boot, disables automatic startup and
-checkpoints, and adds a Mise ownership note. It never removes a VM or disk.
+checkpoints, assigns a collision-checked static virtual MAC and adds a Mise
+ownership note. It never removes a VM or disk. Add a router-side DHCP
+reservation for that MAC before starting the guest; record the stable private
+address outside Git. Do not enable WAN forwarding or create Windows portproxy
+rules. If the router cannot reserve an address, obtain an owner-approved
+address outside the DHCP pool before configuring the guest.
 Repeated runs verify the owned VM and leave it unchanged; a partial or
 conflicting VM requires inspection and is not repaired or deleted
 automatically. Attach Ubuntu 24.04 LTS media and install the guest OS using the
 owner's normal secure account and SSH key process. Do not put credentials in
-the repository or VM provisioning arguments.
+the repository or VM provisioning arguments. If Windows execution policy
+rejects the unsigned checkout script, do not weaken or bypass policy; use the
+approved host PowerShell signing/management process for the same reviewed
+cmdlets.
 
 ## Guest setup and manual deployment
 

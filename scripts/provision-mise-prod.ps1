@@ -8,6 +8,10 @@ param(
     [ValidateNotNullOrEmpty()]
     [string] $SwitchName,
 
+    [Parameter(Mandatory = $true)]
+    [ValidatePattern('^[0-9A-Fa-f]{12}$')]
+    [string] $StaticMacAddress,
+
     [switch] $Provision
 )
 
@@ -19,6 +23,7 @@ $minimumFreeDisk = 70GB
 $startupMemory = 2GB
 $maximumMemory = 4GB
 $diskSize = 60GB
+$staticMac = $StaticMacAddress.ToUpperInvariant()
 
 if (-not (Get-Command Get-VM -ErrorAction SilentlyContinue)) {
     throw "Hyper-V PowerShell cmdlets are unavailable on this host."
@@ -76,6 +81,7 @@ if ($existing) {
         $memory.Maximum -eq 4GB -and
         $adapter.Count -eq 1 -and
         $adapter.SwitchName -eq $SwitchName -and
+        $adapter.MacAddress.Replace("-", "").ToUpperInvariant() -eq $staticMac -and
         $disk.Count -eq 1 -and
         $disk.Path -eq $vhdPath -and
         $vhd.VhdType -eq "Dynamic" -and
@@ -103,6 +109,7 @@ if ($PSCmdlet.ShouldProcess($name, "Create dedicated Hyper-V VM and dynamic VHDX
         $null = New-VHD -Path $vhdPath -Dynamic -SizeBytes $diskSize
         $null = New-VM -Name $name -Generation 2 -MemoryStartupBytes $startupMemory `
             -VHDPath $vhdPath -Path $vmPath -SwitchName $SwitchName
+        Set-VMNetworkAdapter -VMName $name -StaticMacAddress $staticMac
         Set-VM -Name $name -Notes $ownerNote -AutomaticStartAction Nothing `
             -AutomaticStopAction ShutDown -AutomaticCheckpointsEnabled $false
         Set-VMProcessor -VMName $name -Count 2
