@@ -64,7 +64,7 @@ sudo rule for that exact executable and no caller-controlled arguments. The
 helper ignores caller environment and accepts no SSH shell command; its stdin
 uses an explicit, fixed protocol: a bounded archive stream and a full lowercase SHA, or a
 read-only status request. Reject everything else, including shell commands,
-SCP and forwarding. The identity has no shell, Docker group or socket access,
+SCP and forwarding. The identity has no interactive shell, Docker group or socket access,
 and cannot write the helper, policy, staging parents or trusted templates.
 The privileged helper owns its working directories and enforces limits before
 disk writes; it never executes received scripts or accepts file paths, Docker
