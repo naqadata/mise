@@ -30,7 +30,8 @@ test('duplicate requires explicit identical-copy consent and cancel makes no wri
   await page.getByRole('button', { name: 'Continue editing' }).click();
   await page.getByRole('button', { name: 'Cancel', exact: true }).click();
   expect(confirms).toBe(0);
-  await page.goto(`/?recipe=${id}`);
+  await expect(page).toHaveURL(new RegExp(`recipe=${id}`));
+  await expect(page.getByRole('heading', { name: fixture.recipe.title })).toBeVisible();
   await page.getByRole('button', { name: 'Duplicate' }).click();
   await page.getByRole('button', { name: 'Create recipe' }).click();
   await page.getByRole('button', { name: 'Save another copy' }).click();
@@ -87,5 +88,5 @@ test('desktop dark dialog supports keyboard cancellation and missing source reco
   missing = true;
   await page.getByRole('button', { name: 'Duplicate' }).click();
   await expect(page.getByRole('alert')).toContainText('no longer exists');
-  await expect(page.getByRole('button', { name: 'Back to cookbook' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Back to recipe' })).toBeVisible();
 });

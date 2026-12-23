@@ -132,7 +132,7 @@ export function RecipeEditor({ id, duplicateId, onCancel, onSaved }: { id?: stri
   }
 
   if (!loaded) return <section className="detail-message" aria-live="polite"><h2>Loading editor…</h2></section>;
-  if (loadFailed) return <section className="detail-message" role="alert"><h2>Recipe unavailable</h2><p>{error}</p><button onClick={onCancel}>Back to cookbook</button></section>;
+  if (loadFailed) return <section className="detail-message" role="alert"><h2>Recipe unavailable</h2><p>{error}</p><button onClick={onCancel}>{duplicateId ? 'Back to recipe' : 'Back to cookbook'}</button></section>;
   const groups = doc.recipe.ingredientGroups;
   const instructionGroups = doc.recipe.instructionGroups;
   return <form className="recipe-editor" onSubmit={save} aria-busy={busy}>
