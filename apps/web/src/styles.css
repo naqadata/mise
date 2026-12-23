@@ -263,6 +263,10 @@ button:disabled { cursor: not-allowed; opacity: .5; }
 .recipe-provenance dt { font-weight: 600; }.recipe-provenance dd { margin: 0; }
 .detail-message { max-width: 700px; margin: 60px auto; padding: 24px; border: 1px solid var(--divider); border-radius: 10px; background: var(--surface); }
 .detail-edit { float: right; margin: 24px 0; }
+.detail-actions { display: flex; flex-wrap: wrap; gap: 8px; margin: 16px 0; align-items: center; }
+.detail-export { display: inline-block; padding: 10px 14px; color: var(--ink); }
+.lifecycle-dialog { max-width: min(480px, calc(100% - 32px)); padding: 24px; border: 1px solid var(--divider); border-radius: 12px; background: var(--surface); color: var(--ink); }
+.lifecycle-dialog::backdrop { background: rgb(15 20 16 / 55%); }
 .recipe-editor { max-width: 900px; margin: 24px auto 48px; }
 .recipe-editor > h1 { font-size: clamp(36px, 5vw, 52px); }
 .editor-card { min-width: 0; margin: 22px 0; padding: 20px; border: 1px solid var(--divider); border-radius: 9px; background: var(--surface); }

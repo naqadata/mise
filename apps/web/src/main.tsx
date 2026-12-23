@@ -65,7 +65,9 @@ function App() {
 
   function openRecipe(id: string) { history.pushState({}, '', `/?recipe=${encodeURIComponent(id)}`); setSection('detail'); }
   function openEditor(id?: string) { history.pushState({}, '', id ? `/?editor=${encodeURIComponent(id)}` : '/?editor=new'); setSection('editor'); }
+  function duplicateRecipe(id: string) { history.pushState({}, '', `/?editor=new&duplicate=${encodeURIComponent(id)}`); setSection('editor'); }
   function editorCancel() { history.pushState({}, '', '/'); setSection('cookbook'); }
+  function cancelEditor() { const source = new URLSearchParams(location.search).get('duplicate'); if (source) openRecipe(source); else editorCancel(); }
   function editorSaved(id: string) { history.pushState({}, '', `/?recipe=${encodeURIComponent(id)}`); setSection('detail'); }
 
   const message = {
@@ -113,7 +115,7 @@ function App() {
           <div><p className="eyebrow">YOUR KITCHEN, IN ORDER</p><h1>{navigation.find(item => item.id === section)?.label}</h1></div>
           {section === 'cookbook' && <button className="new-recipe" onClick={() => openEditor()}>New recipe</button>}
         </div>
-        {section === 'editor' ? <RecipeEditor id={new URLSearchParams(location.search).get('editor') === 'new' ? undefined : new URLSearchParams(location.search).get('editor') || undefined} onCancel={editorCancel} onSaved={editorSaved} /> : section === 'detail' ? <RecipeDetail id={new URLSearchParams(location.search).get('recipe') || ''} onBack={() => { history.pushState({}, '', '/'); setSection('cookbook'); }} onEdit={() => openEditor(new URLSearchParams(location.search).get('recipe') || undefined)} /> : section === 'cookbook' ? <>
+        {section === 'editor' ? <RecipeEditor id={new URLSearchParams(location.search).get('editor') === 'new' ? undefined : new URLSearchParams(location.search).get('editor') || undefined} duplicateId={new URLSearchParams(location.search).get('duplicate') || undefined} onCancel={cancelEditor} onSaved={editorSaved} /> : section === 'detail' ? <RecipeDetail id={new URLSearchParams(location.search).get('recipe') || ''} onBack={editorCancel} onEdit={() => openEditor(new URLSearchParams(location.search).get('recipe') || undefined)} onDuplicate={() => duplicateRecipe(new URLSearchParams(location.search).get('recipe') || '')} /> : section === 'cookbook' ? <>
           <Field className="search-field" id="recipe-search" label="Search your recipes" type="search"
             placeholder="Search recipes…" value={query} onChange={event => setQuery(event.target.value)} />
           {recipesError ? <p className="empty-state" role="alert">{recipesError}</p> : recipes.filter(item => `${item.payload.recipe.title} ${item.payload.recipe.description || ''} ${item.payload.recipe.category || ''}`.toLocaleLowerCase().includes(query.toLocaleLowerCase())).length ? <div className="recipe-library" aria-label="Recipes">{recipes.filter(item => `${item.payload.recipe.title} ${item.payload.recipe.description || ''} ${item.payload.recipe.category || ''}`.toLocaleLowerCase().includes(query.toLocaleLowerCase())).map(item => <button className="recipe-card" key={item.id} onClick={() => openRecipe(item.id)}><span className="eyebrow">{item.payload.recipe.category || 'RECIPE'}</span><strong>{item.payload.recipe.title}</strong>{item.payload.recipe.description && <span>{item.payload.recipe.description}</span>}<span className="recipe-card-link">View recipe →</span></button>)}</div> : <p className="empty-state">Your cookbook is ready for its first recipe.</p>}
