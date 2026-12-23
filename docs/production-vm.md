@@ -21,13 +21,31 @@ powershell.exe -NoLogo -NoProfile -File "$script_win" \
 ```
 
 Choose an existing host directory and switch only after reviewing the
-read-only preflight. The script requires an External switch for direct LAN
-client access, at least two logical processors, 6 GiB free memory and 70 GiB
-free on the selected volume. It refuses internal switches, including an
-internal Default Switch, because those do not directly provide LAN client
-reachability. Do not create or modify a host switch to make the check pass.
-If the existing network has no suitable direct LAN path, stop and obtain an
-approved network design before creating the VM.
+read-only preflight. The script requires an External switch bound to an Up
+physical adapter with management OS connectivity enabled, at least two logical
+processors, 6 GiB free memory and 70 GiB free on the selected volume. It
+refuses internal switches, including an internal Default Switch, because
+those do not directly provide LAN client reachability.
+
+If a dedicated External switch does not already exist, the host-side
+configuration is a separate, owner-approved operation. Create a new switch
+named `mise-prod-lan` on the selected physical Ethernet adapter, with
+management OS connectivity enabled. Do not bind it to a VPN, WSL, Default
+Switch or another virtual adapter, and do not change an existing switch or VM
+assignment. Hyper-V will rebind the selected physical NIC and replace its host
+IP binding with a management vNIC. Expect a temporary interruption to Ethernet,
+SSH, VPN routes and dependent host connections; a remote SSH session may not
+recover automatically. Confirm an alternate local management path and an
+approved maintenance window before applying this change. Keep WAN forwarding
+disabled.
+
+After the owner approves and the dedicated External switch is in place, reserve
+a stable private LAN address for the VM's virtual NIC in the LAN DHCP service.
+Keep the reservation and actual address in the private network record. The
+guest must use this address directly; do not create Windows portproxy rules or
+WAN forwarding. Confirm from a separate allowed LAN client that the guest is
+reachable only on the configured Mise HTTP port and that its guest firewall,
+Host/Origin checks and Docker forwarding rules reject disallowed traffic.
 
 After capacity and networking are verified, explicitly provision the VM:
 

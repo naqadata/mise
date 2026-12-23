@@ -31,6 +31,15 @@ $switch = Get-VMSwitch -Name $SwitchName -ErrorAction Stop
 if ($switch.SwitchType -ne "External") {
     throw "The selected switch is not External. A direct LAN-only guest path has not been established; refusing to provision."
 }
+if (-not $switch.AllowManagementOS) {
+    throw "The selected External switch does not preserve management OS connectivity; refusing to provision."
+}
+$physicalAdapter = Get-NetAdapter -Physical | Where-Object {
+    $_.InterfaceDescription -eq $switch.NetAdapterInterfaceDescription
+} | Select-Object -First 1
+if (-not $physicalAdapter -or $physicalAdapter.Status -ne "Up") {
+    throw "The selected switch is not bound to an Up physical adapter; refusing to provision."
+}
 
 $os = Get-CimInstance Win32_OperatingSystem
 $logicalProcessors = (Get-CimInstance Win32_Processor | Measure-Object -Property NumberOfLogicalProcessors -Sum).Sum
