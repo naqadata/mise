@@ -63,3 +63,31 @@ compose-down:
 # Validate the optional importer isolation without starting it.
 importer-compose-check:
     mise exec -- python scripts/check-importer-compose.py
+
+# Validate the host-local private deployment configuration.
+private-check:
+    sh scripts/private-deploy.sh validate
+
+# Create missing private deployment leaf directories and check existing ones.
+private-init:
+    sh scripts/private-deploy.sh init
+
+# Apply an already-built, reviewed image to the private deployment.
+private-update:
+    sh scripts/private-deploy.sh update
+
+# Show private deployment service status.
+private-status:
+    sh scripts/private-deploy.sh status
+
+# Create a consistent local database snapshot.
+private-snapshot:
+    sh scripts/private-deploy.sh snapshot
+
+# Verify a previously created snapshot.
+private-verify-snapshot id:
+    sh scripts/private-deploy.sh verify-snapshot {{quote(id)}}
+
+# Stop the API and importer, restore a verified snapshot, then restart them.
+private-restore-snapshot id:
+    sh scripts/private-deploy.sh restore-snapshot {{quote(id)}}
