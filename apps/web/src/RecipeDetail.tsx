@@ -10,7 +10,7 @@ function IngredientLine({ item }: { item: Ingredient }) {
   return <li><span className="ingredient-quantity">{item.display}</span>{item.preparation && <span className="ingredient-preparation">{item.preparation}</span>}{item.optional && <span className="optional-label">optional</span>}</li>;
 }
 
-export function RecipeDetail({ id, onBack }: { id: string; onBack: () => void }) {
+export function RecipeDetail({ id, onBack, onEdit }: { id: string; onBack: () => void; onEdit: () => void }) {
   const [record, setRecord] = useState<RecordResponse | null>(null);
   const [error, setError] = useState('');
   const [tab, setTab] = useState<'ingredients' | 'instructions'>('ingredients');
@@ -43,6 +43,7 @@ export function RecipeDetail({ id, onBack }: { id: string; onBack: () => void })
   const instructionContent = <div className="detail-groups detail-mobile-panel" tabIndex={0}>{recipe.instructionGroups.map((group, index) => <section className="detail-group" key={`steps-${index}`}><h3>{group.name || `Method ${recipe.instructionGroups.length > 1 ? index + 1 : ''}`}</h3><ol className="instruction-list">{group.steps.map(step => <li key={step.id}><span>{step.text}</span>{step.duration && <small>{step.duration.display}</small>}{step.temperatures?.map((temperature, i) => <small key={i}>{temperature.display}</small>)}</li>)}</ol></section>)}</div>;
   return <article className="recipe-detail">
     <button className="detail-back" onClick={onBack}>← Cookbook</button>
+    <button className="detail-edit" onClick={onEdit}>Edit recipe</button>
     <header className="recipe-detail-header"><div><p className="eyebrow">{recipe.category || 'RECIPE'}{recipe.cuisine ? ` · ${recipe.cuisine}` : ''}</p><h1>{recipe.title}</h1>{recipe.description && <p className="recipe-description">{recipe.description}</p>}
       <div className="recipe-facts">{recipe.yield && <span><b>Yield</b> {recipe.yield.display}</span>}{recipe.times && Object.entries(recipe.times).filter(([, value]) => value?.display).map(([name, value]) => <span key={name}><b>{name}</b> {value.display}</span>)}</div></div></header>
     {recipe.tags?.length ? <ul className="recipe-tags" aria-label="Tags">{recipe.tags.map(tag => <li key={tag}>{tag}</li>)}</ul> : null}
