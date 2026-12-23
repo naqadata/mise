@@ -62,7 +62,7 @@ def fake_commands(root: Path, *, fail_build: bool = False, fail_update: bool = F
         + "if [ \"$1\" = inspect ] && [ \"$2\" = --format ]; then if [ -f \"$MISE_TEST_LOG.image\" ]; then cat \"$MISE_TEST_LOG.image\"; else printf 'mise:review-synthetic\\n'; fi; exit 0; fi\n"
         + "if [ \"$1\" = run ]; then printf '3\\n'; exit 0; fi\n"
         + "case \"$*\" in *'exec -T importer python -m mise_api.importer status'*) "
-        "printf '{\\\"state\\\":{\\\"state\\\":\\\"ok\\\"}}\\n';; esac\n"
+        "printf '%s\\n' '{\"state\":{\"state\":\"ok\"}}';; esac\n"
         + "exit 0\n",
         encoding="utf-8",
     )
@@ -93,6 +93,7 @@ def env(root: Path, config_file: Path, log: Path) -> dict[str, str]:
         "MISE_DEPLOY_ROOT": str(root),
         "MISE_CONFIG_FILE": str(config_file),
         "MISE_TEST_LOG": str(log),
+        "MISE_HEALTH_ATTEMPTS": "1",
     }
 
 
