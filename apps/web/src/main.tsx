@@ -3,17 +3,21 @@ import { createRoot } from 'react-dom/client';
 import './styles.css';
 import { ImportRecipe } from './ImportRecipe';
 import { Field } from './components/ui';
+import { RecipeDetail } from './RecipeDetail';
 
 type Health = { status: string; service: string };
 type ConnectionState = 'checking' | 'online' | 'offline';
 type Section = 'cookbook' | 'favorites' | 'categories' | 'settings' | 'detail';
+type RecipeItem = { id: string; payload: { recipe: { title: string; description?: string; category?: string } } };
 
 function App() {
   const [theme, setTheme] = useState(document.documentElement.dataset.theme ?? 'system');
-  const [section, setSection] = useState<Section>('cookbook');
+  const [section, setSection] = useState<Section>(() => new URLSearchParams(location.search).has('recipe') ? 'detail' : 'cookbook');
   const [query, setQuery] = useState('');
   const [state, setState] = useState<ConnectionState>('checking');
   const [health, setHealth] = useState<Health | null>(null);
+  const [recipes, setRecipes] = useState<RecipeItem[]>([]);
+  const [recipesError, setRecipesError] = useState('');
 
   function changeTheme(value: string) {
     if (value === 'system') delete document.documentElement.dataset.theme;
@@ -42,6 +46,23 @@ function App() {
       });
     return () => { active = false; };
   }, []);
+
+  useEffect(() => {
+    let active = true;
+    fetch('/api/recipes?limit=100', { cache: 'no-store' }).then(async response => {
+      if (!response.ok) throw new Error('Your recipes could not be loaded. Check the local service and try again.');
+      return response.json() as Promise<{ items: RecipeItem[] }>;
+    }).then(result => { if (active) setRecipes(result.items); }).catch(error => { if (active) setRecipesError(error instanceof Error ? error.message : 'Your recipes could not be loaded.'); });
+    return () => { active = false; };
+  }, [section]);
+
+  useEffect(() => {
+    const syncLocation = () => setSection(new URLSearchParams(location.search).has('recipe') ? 'detail' : 'cookbook');
+    addEventListener('popstate', syncLocation);
+    return () => removeEventListener('popstate', syncLocation);
+  }, []);
+
+  function openRecipe(id: string) { history.pushState({}, '', `/?recipe=${encodeURIComponent(id)}`); setSection('detail'); }
 
   const message = {
     checking: 'Checking local service…',
@@ -75,7 +96,7 @@ function App() {
           </select>
         </label>
       </aside>
-      <main className="workspace">
+      <main className={section === 'detail' ? 'workspace detail-workspace' : 'workspace'}>
         <header className="mobile-header">
           <a className="wordmark" href="/" aria-label="Mise home">mise<span>.</span></a>
           <label className="theme-control">Theme
@@ -88,10 +109,10 @@ function App() {
           <div><p className="eyebrow">YOUR KITCHEN, IN ORDER</p><h1>{navigation.find(item => item.id === section)?.label}</h1></div>
           {section === 'cookbook' && <button className="new-recipe" onClick={() => document.querySelector('#recipe-json')?.scrollIntoView({ behavior: 'smooth' })}>New recipe</button>}
         </div>
-        {section === 'cookbook' ? <>
+        {section === 'detail' ? <RecipeDetail id={new URLSearchParams(location.search).get('recipe') || ''} onBack={() => { history.pushState({}, '', '/'); setSection('cookbook'); }} /> : section === 'cookbook' ? <>
           <Field className="search-field" id="recipe-search" label="Search your recipes" type="search"
             placeholder="Search recipes…" value={query} onChange={event => setQuery(event.target.value)} />
-          <p className="empty-state">Your cookbook is ready for its first recipe.</p>
+          {recipesError ? <p className="empty-state" role="alert">{recipesError}</p> : recipes.filter(item => `${item.payload.recipe.title} ${item.payload.recipe.description || ''} ${item.payload.recipe.category || ''}`.toLocaleLowerCase().includes(query.toLocaleLowerCase())).length ? <div className="recipe-library" aria-label="Recipes">{recipes.filter(item => `${item.payload.recipe.title} ${item.payload.recipe.description || ''} ${item.payload.recipe.category || ''}`.toLocaleLowerCase().includes(query.toLocaleLowerCase())).map(item => <button className="recipe-card" key={item.id} onClick={() => openRecipe(item.id)}><span className="eyebrow">{item.payload.recipe.category || 'RECIPE'}</span><strong>{item.payload.recipe.title}</strong>{item.payload.recipe.description && <span>{item.payload.recipe.description}</span>}<span className="recipe-card-link">View recipe →</span></button>)}</div> : <p className="empty-state">Your cookbook is ready for its first recipe.</p>}
           <section className="status-card" aria-labelledby="status-heading" aria-live="polite">
             <div className={`status-mark status-${state}`} aria-hidden="true" />
             <div className="status-content"><p className="eyebrow">SYSTEM CHECK</p><h2 id="status-heading">{message}</h2>
