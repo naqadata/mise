@@ -1,0 +1,34 @@
+@font-face {
+  font-family: Lora;
+  src: url("@fontsource-variable/lora/files/lora-latin-wght-normal.woff2") format("woff2");
+  font-weight: 400 700;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: Inter;
+  src: url("@fontsource-variable/inter/files/inter-latin-wght-normal.woff2") format("woff2");
+  font-weight: 100 900;
+  font-display: swap;
+}
+
+:root {
+  color-scheme: light dark;
+  --font-heading: Lora, Georgia, serif;
+  --font-body: Inter, system-ui, sans-serif;
+  --page: light-dark(#f7f5ef, #181d19);
+  --surface: light-dark(#fffdf9, #242b25);
+  --sage: light-dark(#647b60, #a3b89b);
+  --ink: light-dark(#29332c, #edece4);
+  --stone: light-dark(#73786f, #a5ada3);
+  --clay: light-dark(#b56d50, #d39478);
+  /* Stronger functional shades keep small type readable on both surfaces. */
+  --muted: light-dark(#62685e, var(--stone));
+  --action: light-dark(#50674c, var(--sage));
+  --on-action: light-dark(var(--surface), var(--page));
+  --accent-text: light-dark(#924d34, var(--clay));
+  --divider: color-mix(in srgb, var(--stone) 36%, var(--surface));
+}
+
+:root[data-theme="light"] { color-scheme: light; }
+:root[data-theme="dark"] { color-scheme: dark; }
