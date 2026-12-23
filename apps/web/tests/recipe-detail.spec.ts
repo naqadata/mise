@@ -1,4 +1,5 @@
 import { expect, test } from '@playwright/test';
+import { getDocument } from 'pdfjs-dist/legacy/build/pdf.mjs';
 
 const recipe = {
   title: 'Synthetic Test Supper', description: 'A sanitized browser fixture.', category: 'Dinner', cuisine: 'Test Kitchen',
@@ -59,5 +60,42 @@ test('opens a direct recipe link on desktop and presents missing recipe recovery
   await expect(page.getByRole('heading', { name: 'Recipe unavailable' })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Back to cookbook' })).toBeVisible();
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  expect(errors).toEqual([]);
+});
+
+test('print view includes grouped ingredients and instructions regardless of selected mobile tab', async ({ page }, testInfo) => {
+  const errors = await mockApi(page);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto(`/?recipe=${record.id}`);
+  await page.getByRole('tab', { name: 'Instructions' }).click();
+  await page.emulateMedia({ media: 'print' });
+  const ingredients = page.locator('.detail-ingredients');
+  const instructions = page.locator('.detail-instructions');
+  await expect(ingredients).toBeVisible();
+  await expect(instructions).toBeVisible();
+  await expect(ingredients.getByRole('heading', { name: 'Ingredients' })).toBeVisible();
+  await expect(instructions.getByRole('heading', { name: 'Instructions' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Edit recipe' })).toBeHidden();
+  await expect(page.getByRole('button', { name: 'Print recipe' })).toBeHidden();
+  await expect(page.getByText('Item 27', { exact: false })).toBeVisible();
+  await expect(page.getByText('Synthetic instruction 28', { exact: false })).toBeVisible();
+  expect(await ingredients.locator('.detail-mobile-panel').evaluate(el => getComputedStyle(el).overflow)).toBe('visible');
+  await page.screenshot({ path: testInfo.outputPath('recipe-print-mobile.png'), fullPage: true });
+  for (const format of ['A4', 'Letter'] as const) {
+    const pdf = await page.pdf({ format, printBackground: true });
+    const document = await getDocument({ data: new Uint8Array(pdf), useSystemFonts: true }).promise;
+    expect(document.numPages).toBeGreaterThan(1);
+    const pageText: string[] = [];
+    for (let pageNumber = 1; pageNumber <= document.numPages; pageNumber++) {
+      const pdfPage = await document.getPage(pageNumber);
+      const content = await pdfPage.getTextContent();
+      pageText.push(content.items.map(item => 'str' in item ? item.str : '').join(' '));
+    }
+    const normalize = (value: string) => value.replace(/\s+/g, '').toLocaleLowerCase();
+    const text = normalize(pageText.join(' '));
+    for (const expected of ['Ingredients', 'Instructions', 'For the bowl', 'Item 0', 'Item 27', 'Prepare', 'Synthetic instruction 1', 'Synthetic instruction 28', 'Synthetic note, separate from instructions.']) expect(text).toContain(normalize(expected));
+    for (const control of ['Edit recipe', 'Print recipe', 'Delete recipe', 'Export JSON']) expect(text).not.toContain(normalize(control));
+    expect(pageText.some(value => normalize(value).includes(normalize('Synthetic instruction 28')))).toBe(true);
+  }
   expect(errors).toEqual([]);
 });
