@@ -66,6 +66,10 @@ if (Test-Path -LiteralPath $StateFile) {
         $previous.GuestPort -ne $GuestPort -or $previous.LanAddress -notmatch '^\d+\.\d+\.\d+\.\d+$') {
         throw "Mise listener state does not match this listener; no changes made."
     }
+    if ($previous.PSObject.Properties.Name -contains "GuestAddress" -and
+        $previous.GuestAddress -and $previous.GuestAddress -notmatch '^\d+\.\d+\.\d+\.\d+$') {
+        throw "Mise listener destination state is invalid; no changes made."
+    }
 }
 function Get-PortProxyEntries([string] $Address) {
     return @(netsh interface portproxy show v4tov4 | ForEach-Object {
@@ -74,9 +78,39 @@ function Get-PortProxyEntries([string] $Address) {
     })
 }
 function Test-OwnedPortProxy($Entry, $State) {
-    return $State -and $State.Owner -eq "naqadata/mise" -and
+    if (-not ($State -and $State.Owner -eq "naqadata/mise" -and
         $State.LanAddress -eq $Entry[0] -and "$($State.HostPort)" -eq $Entry[1] -and
-        "$($State.GuestPort)" -eq $Entry[3]
+        "$($State.GuestPort)" -eq $Entry[3])) { return $false }
+    if ($State.PSObject.Properties.Name -contains "GuestAddress") {
+        return $State.GuestAddress -and $State.GuestAddress -eq $Entry[2]
+    }
+    return $true
+}
+function Write-MiseListenerState([string] $ListenerAddress, [string] $Destination) {
+    $stateDirectory = Split-Path -Parent $StateFile
+    New-Item -ItemType Directory -Path $stateDirectory -Force | Out-Null
+    $temporary = "$StateFile.$PID.tmp"
+    [ordered]@{
+        Owner = "naqadata/mise"; LanAddress = $ListenerAddress
+        HostPort = $HostPort; GuestPort = $GuestPort; GuestAddress = $Destination
+    } | ConvertTo-Json -Compress | Set-Content -LiteralPath $temporary -Encoding ascii
+    Move-Item -LiteralPath $temporary -Destination $StateFile -Force
+}
+if ($previous -and -not ($previous.PSObject.Properties.Name -contains "GuestAddress")) {
+    $legacy = @(Get-PortProxyEntries -Address $previous.LanAddress)
+    if ($legacy.Count -gt 1) { throw "Multiple legacy listener entries found; inspect them manually." }
+    $destination = ""
+    if ($legacy.Count -eq 1) {
+        if (-not (Test-OwnedPortProxy -Entry $legacy[0] -State $previous)) {
+            throw "The legacy listener does not match its saved Mise ownership record; no changes made."
+        }
+        if ($legacy[0][2] -notmatch '^\d+\.\d+\.\d+\.\d+$') {
+            throw "The legacy listener destination is invalid; no changes made."
+        }
+        $destination = $legacy[0][2]
+    }
+    $previous | Add-Member -NotePropertyName GuestAddress -NotePropertyValue $destination
+    Write-MiseListenerState -ListenerAddress $previous.LanAddress -Destination $destination
 }
 function Disable-MiseListener([string] $Reason) {
     if ($previous) { $matches = @(Get-PortProxyEntries -Address $previous.LanAddress) }
@@ -170,10 +204,5 @@ if ($previous -and $previous.LanAddress -ne $LanAddress.ToString()) {
     }
     if ($old.Count -gt 1) { throw "Multiple previously recorded listeners found; inspect them manually." }
 }
-$stateDirectory = Split-Path -Parent $StateFile
-New-Item -ItemType Directory -Path $stateDirectory -Force | Out-Null
-$temporary = "$StateFile.$PID.tmp"
-[ordered]@{ Owner = "naqadata/mise"; LanAddress = $LanAddress.ToString(); HostPort = $HostPort; GuestPort = $GuestPort } |
-    ConvertTo-Json -Compress | Set-Content -LiteralPath $temporary -Encoding ascii
-Move-Item -LiteralPath $temporary -Destination $StateFile -Force
+Write-MiseListenerState -ListenerAddress $LanAddress.ToString() -Destination $guest.ToString()
 Write-Output "Mise LAN listener refreshed: $LanAddress`:$HostPort -> $guest`:$GuestPort via $LanInterface, trusted source $TrustedLan."

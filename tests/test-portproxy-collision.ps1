@@ -49,6 +49,9 @@ try {
 if (-not $global:mutated -or $global:target -ne "10.0.1.118 8080 172.25.234.54 8080") {
     throw "Stale exact Mise listener was not replaced with the current guest address"
 }
+if ((Get-Content -LiteralPath $state -Raw | ConvertFrom-Json).GuestAddress -ne "172.25.234.54") {
+    throw "The ownership record did not persist the new destination address"
+}
 if ($global:unrelated -ne "0.0.0.0 8765 169.254.83.107 8765") { throw "Unrelated portproxy was modified" }
 Write-Output "Stale exact Mise listener was replaced with the current subnet address"
 
@@ -71,8 +74,8 @@ if ($global:target) { throw "Out-of-subnet guest left a stale Mise portproxy act
 if ($global:unrelated -ne "0.0.0.0 8765 169.254.83.107 8765") { throw "Invalid guest cleanup changed an unrelated portproxy" }
 Write-Output "Out-of-subnet guest removed only the stale Mise listener"
 
-$global:target = "10.0.1.118 8080 192.168.1.2 8081"
-[ordered]@{ Owner = "naqadata/mise"; LanAddress = "10.0.1.118"; HostPort = 8080; GuestPort = 8080 } |
+$global:target = "10.0.1.118 8080 192.168.1.2 8080"
+[ordered]@{ Owner = "naqadata/mise"; LanAddress = "10.0.1.118"; HostPort = 8080; GuestPort = 8080; GuestAddress = "192.168.1.99" } |
     ConvertTo-Json -Compress | Set-Content -LiteralPath $state -Encoding ascii
 $global:mutated = $false
 $env:MISE_TEST_INVALID_GUEST = "1"
@@ -84,9 +87,26 @@ try {
 } finally {
     Remove-Item Env:MISE_TEST_INVALID_GUEST -ErrorAction SilentlyContinue
 }
-if ($global:target -ne "10.0.1.118 8080 192.168.1.2 8081") { throw "Unowned portproxy was deleted" }
+if ($global:target -ne "10.0.1.118 8080 192.168.1.2 8080") { throw "Unowned portproxy was deleted" }
 if ($global:mutated) { throw "Refresh mutated firewall or proxy state without ownership evidence" }
 Write-Output "Unowned stale portproxy was preserved during invalid guest cleanup"
+
+$global:target = "10.0.1.118 8080 192.168.1.2 8081"
+[ordered]@{ Owner = "naqadata/mise"; LanAddress = "10.0.1.118"; HostPort = 8080; GuestPort = 8080 } |
+    ConvertTo-Json -Compress | Set-Content -LiteralPath $state -Encoding ascii
+$global:mutated = $false
+$env:MISE_TEST_INVALID_GUEST = "1"
+try {
+    & ([scriptblock]::Create($ScriptSource)) -LanAddress 10.0.1.118 -LanInterface Ethernet `
+        -TrustedLan 10.0.1.0/24 -StateFile $state
+} catch {
+    if ($_.Exception.Message -notlike "*legacy listener does not match*") { throw }
+} finally {
+    Remove-Item Env:MISE_TEST_INVALID_GUEST -ErrorAction SilentlyContinue
+}
+if ($global:target -ne "10.0.1.118 8080 192.168.1.2 8081") { throw "Unrelated legacy portproxy was adopted or deleted" }
+if ($global:mutated) { throw "Legacy ownership migration changed an unrelated listener" }
+Write-Output "Legacy ownership migration rejected a mismatched guest port"
 
 $global:target = "10.0.1.118 8080 192.168.1.2 8080"
 Remove-Item -LiteralPath $state -Force

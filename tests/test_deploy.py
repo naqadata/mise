@@ -159,7 +159,13 @@ def test_refresh_reapplies_listener_with_runtime_image_under_deployment_lock(tmp
         'case "$1" in\n'
         '  */refresh-prod-address.py)\n'
         '    test -d "$MISE_DEPLOY_ROOT/deploy.lock" || exit 40\n'
+        '    sed "s/^MISE_BIND_ADDRESS=.*/MISE_BIND_ADDRESS=127.0.0.2/" "$MISE_CONFIG_FILE" > "$MISE_CONFIG_FILE.next"\n'
+        '    mv "$MISE_CONFIG_FILE.next" "$MISE_CONFIG_FILE"\n'
         '    printf "locked\\n" > "$MISE_DEPLOY_ROOT/refresh-lock-check"\n'
+        '    exit 0;;\n'
+        '  -)\n'
+        '    test "$MISE_BIND_ADDRESS" = "127.0.0.2" || exit 41\n'
+        '    printf "127.0.0.2\\n" > "$MISE_DEPLOY_ROOT/health-bind-address"\n'
         '    exit 0;;\n'
         f'esac\nexec "{sys.executable}" "$@"\n',
         encoding="utf-8",
@@ -171,15 +177,8 @@ def test_refresh_reapplies_listener_with_runtime_image_under_deployment_lock(tmp
     )
     (tmp_path / "commands.log.image").write_text(f"mise:{sha}\n")
     log = tmp_path / "commands.log"
-    server = http.server.HTTPServer(("127.0.0.1", port), HealthHandler)
-    thread = threading.Thread(target=server.serve_forever, daemon=True)
-    thread.start()
-    try:
-        result = subprocess.run(["sh", str(REMOTE_RUNNER), "refresh"], env=env(tmp_path, conf, log),
-                                text=True, capture_output=True, check=False)
-    finally:
-        server.shutdown()
-        thread.join(timeout=2)
+    result = subprocess.run(["sh", str(REMOTE_RUNNER), "refresh"], env=env(tmp_path, conf, log),
+                            text=True, capture_output=True, check=False)
     assert result.returncode == 0, result.stderr
     assert f"refreshed_revision={sha}" in result.stdout
     calls = log.read_text()
@@ -190,6 +189,8 @@ def test_refresh_reapplies_listener_with_runtime_image_under_deployment_lock(tmp
     assert " up -d --no-build" in calls
     assert not (tmp_path / "deploy.lock").exists()
     assert (tmp_path / "refresh-lock-check").read_text() == "locked\n"
+    assert "MISE_BIND_ADDRESS=127.0.0.2\n" in conf.read_text()
+    assert (tmp_path / "health-bind-address").read_text() == "127.0.0.2\n"
 
 
 def test_refresh_respects_an_active_deployment_lock(tmp_path: Path) -> None:
