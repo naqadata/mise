@@ -43,14 +43,14 @@ try {
     & ([scriptblock]::Create($ScriptSource)) -LanAddress 10.0.1.118 -LanInterface Ethernet `
         -TrustedLan 10.0.1.0/24 -StateFile $state
     if (-not (Test-Path $state)) { throw "Listener ownership state was not recorded" }
+    if ((Get-Content -LiteralPath $state -Raw | ConvertFrom-Json).GuestAddress -ne "172.25.234.54") {
+        throw "The ownership record did not persist the new destination address"
+    }
 } finally {
     Remove-Item -LiteralPath $state -Force -ErrorAction SilentlyContinue
 }
 if (-not $global:mutated -or $global:target -ne "10.0.1.118 8080 172.25.234.54 8080") {
     throw "Stale exact Mise listener was not replaced with the current guest address"
-}
-if ((Get-Content -LiteralPath $state -Raw | ConvertFrom-Json).GuestAddress -ne "172.25.234.54") {
-    throw "The ownership record did not persist the new destination address"
 }
 if ($global:unrelated -ne "0.0.0.0 8765 169.254.83.107 8765") { throw "Unrelated portproxy was modified" }
 Write-Output "Stale exact Mise listener was replaced with the current subnet address"
