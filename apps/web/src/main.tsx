@@ -1,4 +1,4 @@
-import { StrictMode, useEffect, useRef, useState } from 'react';
+import { StrictMode, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import './styles.css';
 import { ImportRecipe } from './ImportRecipe';
@@ -8,12 +8,13 @@ import { RecipeEditor } from './RecipeEditor';
 
 type Health = { status: string; service: string };
 type ConnectionState = 'checking' | 'online' | 'offline';
-type Section = 'cookbook' | 'favorites' | 'categories' | 'settings' | 'detail' | 'editor';
+type Section = 'cookbook' | 'favorites' | 'recent' | 'categories' | 'settings' | 'detail' | 'editor';
 type RecipeItem = { id: string; payload: { recipe: { title: string; description?: string; category?: string } } };
 type RecipeList = { items: RecipeItem[]; categoryIdentities: Record<string, string>; total: number; allTotal: number; categories: Category[]; tags: Category[] };
 type Category = { identity: string; label: string; count: number };
 type LibraryView = 'grid' | 'list';
 type SortOrder = 'relevance' | 'name' | 'added' | 'modified' | 'time';
+type LibrarySnapshot = { section: 'cookbook' | 'favorites' | 'recent' | 'categories'; query: string; selectedCategory: string; selectedTag: string; maxMinutes: string; sort: SortOrder; favoritesOnly: boolean; libraryView: LibraryView; loadedCount: number; scrollY: number };
 
 function readLibraryView(): LibraryView {
   try { return localStorage.getItem('mise.libraryView') === 'list' ? 'list' : 'grid'; }
@@ -48,8 +49,15 @@ function App() {
   const [total, setTotal] = useState(0);
   const [allTotal, setAllTotal] = useState(0);
   const [recipesLoading, setRecipesLoading] = useState(true);
+  const [preserveResultsWhileLoading, setPreserveResultsWhileLoading] = useState(false);
   const [loadingMore, setLoadingMore] = useState(false);
   const [recipesError, setRecipesError] = useState('');
+  const [favoriteError, setFavoriteError] = useState('');
+  const returnSnapshot = useRef<LibrarySnapshot | null>(null);
+  const pendingScrollRestore = useRef<number | null>(null);
+  const returnPageCount = useRef(1);
+  const [returnRefresh, setReturnRefresh] = useState(0);
+  const consumedReturnRefresh = useRef(0);
   const requestGeneration = useRef(0);
   const loadMoreSequence = useRef(0);
 
@@ -67,6 +75,23 @@ function App() {
       if (value === 'system') localStorage.removeItem('mise.theme');
       else localStorage.setItem('mise.theme', value);
     } catch { /* The selection still applies in this tab when storage is unavailable. */ }
+  }
+
+  function toggleFavorite(id: string) {
+    const next = new Set(favoriteIds);
+    next.has(id) ? next.delete(id) : next.add(id);
+    try { localStorage.setItem('mise.favoriteIds', JSON.stringify([...next])); setFavoriteIds([...next]); if (section === 'favorites' && !next.has(id)) setRecipes(items => items.filter(item => item.id !== id)); setFavoriteError(''); }
+    catch { setFavoriteError('Favorite could not be saved. Your previous favorites are unchanged.'); }
+  }
+
+  function criteriaFor(offset: number) {
+    const inFavorites = section === 'favorites';
+    const inCookbook = section === 'cookbook' || section === 'categories';
+    return { query: debouncedQuery, category: selectedCategory || null, tag: selectedTag || null,
+      max_total_seconds: maxMinutes ? Number(maxMinutes) * 60 : null,
+      sort: section === 'recent' ? 'added' : sort,
+      favorites_only: inFavorites || (inCookbook && favoritesOnly),
+      favorite_ids: inFavorites || (inCookbook && favoritesOnly) ? favoriteIds : [], limit: 100, offset };
   }
 
   useEffect(() => {
@@ -99,7 +124,10 @@ function App() {
   }, []);
 
   useEffect(() => {
-    if (section === 'cookbook' || section === 'favorites') setFavoriteIds(readFavoriteIds());
+    if (section === 'cookbook' || section === 'favorites') {
+      const stored = readFavoriteIds();
+      setFavoriteIds(current => current.length === stored.length && current.every((id, index) => id === stored[index]) ? current : stored);
+    }
   }, [section]);
 
   useEffect(() => {
@@ -109,40 +137,78 @@ function App() {
   }, [query, selectedCategory, selectedTag, maxMinutes, sort, favoritesOnly, favoriteIds, section]);
 
   useEffect(() => {
-    if (section !== 'cookbook' && section !== 'categories') return;
+    if (!['cookbook', 'categories', 'favorites', 'recent'].includes(section)) return;
     const generation = requestGeneration.current;
+    const refreshingReturn = returnRefresh > consumedReturnRefresh.current;
+    if (refreshingReturn) consumedReturnRefresh.current = returnRefresh;
+    const pageCount = refreshingReturn ? returnPageCount.current : 1;
     setRecipesLoading(true);
+    setPreserveResultsWhileLoading(refreshingReturn);
     setRecipesError('');
-    const criteria = {
-      query: debouncedQuery,
-      category: selectedCategory || null,
-      tag: selectedTag || null,
-      max_total_seconds: maxMinutes ? Number(maxMinutes) * 60 : null,
-      sort,
-      favorites_only: favoritesOnly,
-      favorite_ids: favoritesOnly ? favoriteIds : [],
-      limit: 100,
-      offset: 0,
-    };
-    fetch('/api/recipes/search', { method: 'POST', cache: 'no-store', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(criteria) }).then(async response => {
+    const loadPage = async (offset: number) => {
+      const response = await fetch('/api/recipes/search', { method: 'POST', cache: 'no-store', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(criteriaFor(offset)) });
       if (!response.ok) throw new Error('Your recipes could not be loaded. Check the local service and try again.');
       return response.json() as Promise<RecipeList>;
-    }).then(result => { if (generation === requestGeneration.current) {
-      setRecipes(result.items); setCategoryIdentities(result.categoryIdentities || {});
-      setCategories(result.categories || []); setTags(result.tags || []); setTotal(result.total || 0); setAllTotal(result.allTotal ?? result.total ?? 0);
-    } }).catch(error => { if (generation === requestGeneration.current) setRecipesError(error instanceof Error ? error.message : 'Your recipes could not be loaded.'); }).finally(() => { if (generation === requestGeneration.current) setRecipesLoading(false); });
-  }, [section, debouncedQuery, selectedCategory, selectedTag, maxMinutes, sort, favoritesOnly, favoriteIds]);
+    };
+    void (async () => {
+      try {
+        const first = await loadPage(0);
+        const items = [...first.items];
+        const identities = { ...(first.categoryIdentities || {}) };
+        for (let page = 1; refreshingReturn && page < pageCount; page += 1) {
+          if (items.length >= first.total) break;
+          const next = await loadPage(page * 100);
+          items.push(...next.items);
+          Object.assign(identities, next.categoryIdentities || {});
+          if (!next.items.length) break;
+        }
+        if (generation !== requestGeneration.current) return;
+        setRecipes(items); setCategoryIdentities(identities);
+        setCategories(first.categories || []); setTags(first.tags || []); setTotal(first.total || 0); setAllTotal(first.allTotal ?? first.total ?? 0);
+      } catch (error) {
+        if (generation === requestGeneration.current) {
+          setRecipesError(error instanceof Error ? error.message : 'Your recipes could not be loaded.');
+        }
+      } finally {
+        if (generation === requestGeneration.current) { setRecipesLoading(false); setPreserveResultsWhileLoading(false); }
+      }
+    })();
+  }, [section, debouncedQuery, selectedCategory, selectedTag, maxMinutes, sort, favoritesOnly, favoriteIds, returnRefresh]);
+
+  useLayoutEffect(() => {
+    if (!recipesLoading && !preserveResultsWhileLoading && pendingScrollRestore.current !== null && ['cookbook', 'categories', 'favorites', 'recent'].includes(section)) {
+      window.scrollTo(0, pendingScrollRestore.current);
+      pendingScrollRestore.current = null;
+    }
+  }, [recipes, recipesLoading, preserveResultsWhileLoading, section]);
 
   useEffect(() => {
-    const syncLocation = () => setSection(new URLSearchParams(location.search).has('editor') ? 'editor' : new URLSearchParams(location.search).has('recipe') ? 'detail' : 'cookbook');
+    const syncLocation = (event: PopStateEvent) => {
+      const params = new URLSearchParams(location.search);
+      if (!params.has('recipe') && !params.has('editor')) { returnToLibrary(event.state?.miseLibrary as LibrarySnapshot | undefined); return; }
+      setSection(params.has('editor') ? 'editor' : 'detail');
+    };
     addEventListener('popstate', syncLocation);
     return () => removeEventListener('popstate', syncLocation);
   }, []);
 
-  function openRecipe(id: string) { history.pushState({}, '', `/?recipe=${encodeURIComponent(id)}`); setSection('detail'); }
-  function openEditor(id?: string) { history.pushState({}, '', id ? `/?editor=${encodeURIComponent(id)}` : '/?editor=new'); setSection('editor'); }
-  function duplicateRecipe(id: string) { history.pushState({}, '', `/?editor=new&duplicate=${encodeURIComponent(id)}`); setSection('editor'); }
-  function editorCancel() { history.pushState({}, '', '/'); setSection('cookbook'); }
+  function captureLibraryReturn(): LibrarySnapshot {
+    const snapshot: LibrarySnapshot = { section: ['cookbook', 'favorites', 'recent', 'categories'].includes(section) ? section as LibrarySnapshot['section'] : returnSnapshot.current?.section || 'cookbook', query, selectedCategory, selectedTag, maxMinutes, sort, favoritesOnly, libraryView, loadedCount: recipes.length, scrollY: window.scrollY };
+    returnSnapshot.current = snapshot;
+    return snapshot;
+  }
+  function openRecipe(id: string) { const snapshot = captureLibraryReturn(); history.replaceState({ ...history.state, miseLibrary: snapshot }, '', location.href); history.pushState({}, '', `/?recipe=${encodeURIComponent(id)}`); setSection('detail'); }
+  function openEditor(id?: string) { const snapshot = captureLibraryReturn(); history.replaceState({ ...history.state, miseLibrary: snapshot }, '', location.href); history.pushState({ miseLibrary: snapshot }, '', id ? `/?editor=${encodeURIComponent(id)}` : '/?editor=new'); setSection('editor'); }
+  function duplicateRecipe(id: string) { const snapshot = returnSnapshot.current || captureLibraryReturn(); history.pushState({ miseLibrary: snapshot }, '', `/?editor=new&duplicate=${encodeURIComponent(id)}`); setSection('editor'); }
+  function returnToLibrary(snapshot = returnSnapshot.current || undefined) {
+    const target = snapshot || captureLibraryReturn();
+    returnSnapshot.current = target;
+    returnPageCount.current = Math.max(1, Math.ceil(target.loadedCount / 100));
+    pendingScrollRestore.current = target.scrollY;
+    setQuery(target.query); setDebouncedQuery(target.query); setSelectedCategory(target.selectedCategory); setSelectedTag(target.selectedTag); setMaxMinutes(target.maxMinutes); setSort(target.sort); setFavoritesOnly(target.favoritesOnly); setLibraryView(target.libraryView);
+    setSection(target.section); setRecipesLoading(true); setPreserveResultsWhileLoading(true); setReturnRefresh(value => value + 1);
+  }
+  function editorCancel() { history.pushState({ miseLibrary: returnSnapshot.current }, '', '/'); returnToLibrary(); }
   function cancelEditor() { const source = new URLSearchParams(location.search).get('duplicate'); if (source) openRecipe(source); else editorCancel(); }
   function editorSaved(id: string) { history.pushState({}, '', `/?recipe=${encodeURIComponent(id)}`); setSection('detail'); }
 
@@ -152,11 +218,7 @@ function App() {
     const sequence = ++loadMoreSequence.current;
     setLoadingMore(true);
     try {
-      const response = await fetch('/api/recipes/search', { method: 'POST', cache: 'no-store', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({
-        query: debouncedQuery, category: selectedCategory || null, tag: selectedTag || null,
-        max_total_seconds: maxMinutes ? Number(maxMinutes) * 60 : null, sort, favorites_only: favoritesOnly,
-        favorite_ids: favoritesOnly ? favoriteIds : [], limit: 100, offset: nextOffset,
-      }) });
+      const response = await fetch('/api/recipes/search', { method: 'POST', cache: 'no-store', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(criteriaFor(nextOffset)) });
       if (!response.ok) throw new Error('More recipes could not be loaded. Try again.');
       const result = await response.json() as RecipeList;
       if (generation !== requestGeneration.current || sequence !== loadMoreSequence.current) return;
@@ -179,6 +241,7 @@ function App() {
   const navigation: { id: Section; label: string; symbol: string }[] = [
     { id: 'cookbook', label: 'Cookbook', symbol: '▤' },
     { id: 'favorites', label: 'Favorites', symbol: '♡' },
+    { id: 'recent', label: 'Recently added', symbol: '◷' },
     { id: 'categories', label: 'Categories', symbol: '◫' },
     { id: 'settings', label: 'Settings', symbol: '⚙' },
   ];
@@ -217,32 +280,34 @@ function App() {
           <div><p className="eyebrow">YOUR KITCHEN, IN ORDER</p><h1>{navigation.find(item => item.id === section)?.label}</h1></div>
           {(section === 'cookbook' || section === 'categories') && <button className="new-recipe" onClick={() => openEditor()}>New recipe</button>}
         </div>
-        {section === 'editor' ? <RecipeEditor id={new URLSearchParams(location.search).get('editor') === 'new' ? undefined : new URLSearchParams(location.search).get('editor') || undefined} duplicateId={new URLSearchParams(location.search).get('duplicate') || undefined} onCancel={cancelEditor} onSaved={editorSaved} /> : section === 'detail' ? <RecipeDetail id={new URLSearchParams(location.search).get('recipe') || ''} onBack={editorCancel} onEdit={() => openEditor(new URLSearchParams(location.search).get('recipe') || undefined)} onDuplicate={() => duplicateRecipe(new URLSearchParams(location.search).get('recipe') || '')} /> : section === 'cookbook' ? <>
+        {section === 'editor' ? <RecipeEditor id={new URLSearchParams(location.search).get('editor') === 'new' ? undefined : new URLSearchParams(location.search).get('editor') || undefined} duplicateId={new URLSearchParams(location.search).get('duplicate') || undefined} onCancel={cancelEditor} onSaved={editorSaved} /> : section === 'detail' ? <RecipeDetail id={new URLSearchParams(location.search).get('recipe') || ''} favorite={favoriteIds.includes(new URLSearchParams(location.search).get('recipe') || '')} favoriteError={favoriteError} onToggleFavorite={() => toggleFavorite(new URLSearchParams(location.search).get('recipe') || '')} onBack={editorCancel} onEdit={() => openEditor(new URLSearchParams(location.search).get('recipe') || undefined)} onDuplicate={() => duplicateRecipe(new URLSearchParams(location.search).get('recipe') || '')} /> : ['cookbook', 'favorites', 'recent'].includes(section) ? <>
+          {favoriteError && <p role="alert">{favoriteError}</p>}
           <Field className="search-field" id="recipe-search" label="Search your recipes" type="search"
             placeholder="Search recipes…" value={query} onChange={event => setQuery(event.target.value)} />
           <div className="search-filters" aria-label="Filter and sort recipes">
             <label>Category<select aria-label="Category" value={selectedCategory} onChange={event => setSelectedCategory(event.target.value)}><option value="">All categories</option>{categories.map(category => <option key={category.identity} value={category.identity}>{category.label} ({category.count})</option>)}</select></label>
             <label>Tag<select aria-label="Tag" value={selectedTag} onChange={event => setSelectedTag(event.target.value)}><option value="">All tags</option>{tags.map(tag => <option key={tag.identity} value={tag.identity}>{tag.label} ({tag.count})</option>)}</select></label>
             <label>Max minutes<input aria-label="Maximum total minutes" type="number" min="0" max="525600" value={maxMinutes} onChange={event => setMaxMinutes(event.target.value)} placeholder="Any" /></label>
-            <label>Sort by<select aria-label="Sort recipes" value={sort} onChange={event => setSort(event.target.value as SortOrder)}><option value="relevance">Best match</option><option value="name">Name</option><option value="added">Recently added</option><option value="modified">Recently modified</option><option value="time">Total time</option></select></label>
-            <label className="favorites-filter"><input type="checkbox" checked={favoritesOnly} onChange={event => setFavoritesOnly(event.target.checked)} />Favorites only</label>
+            {section !== 'recent' && <label>Sort by<select aria-label="Sort recipes" value={sort} onChange={event => setSort(event.target.value as SortOrder)}><option value="relevance">Best match</option><option value="name">Name</option><option value="added">Recently added</option><option value="modified">Recently modified</option><option value="time">Total time</option></select></label>}
+            {section === 'favorites' ? <label className="favorites-filter"><input type="checkbox" checked disabled />Favorites only</label> : section !== 'recent' && <label className="favorites-filter"><input type="checkbox" checked={favoritesOnly} onChange={event => setFavoritesOnly(event.target.checked)} />Favorites only</label>}
           </div>
           {categories.length > 0 && <nav className="category-shortcuts" aria-label="Browse by category">
             <button className={!selectedCategory ? 'category-shortcut selected' : 'category-shortcut'} aria-pressed={!selectedCategory} onClick={() => setSelectedCategory('')}>All recipes <span>{allTotal}</span></button>
             {categories.map(category => <button key={category.identity} className={selectedCategory === category.identity ? 'category-shortcut selected' : 'category-shortcut'} aria-pressed={selectedCategory === category.identity} onClick={() => setSelectedCategory(category.identity)}>{category.label}<span>{category.count}</span></button>)}
           </nav>}
           <section className="library-results" aria-live="polite">
-          {recipesLoading ? <p className="empty-state" role="status">Loading your recipes…</p> : recipesError ? <p className="empty-state" role="alert">{recipesError}</p> : <>
+          {recipesLoading && !preserveResultsWhileLoading ? <p className="empty-state" role="status">Loading your recipes…</p> : recipesError ? <p className="empty-state" role="alert">{recipesError}</p> : <>
             <div className="library-toolbar"><p className="library-count">{visibleRecipes.length} of {total} {total === 1 ? 'recipe' : 'recipes'}</p><div className="view-switch" role="group" aria-label="Recipe layout">
               <button aria-pressed={libraryView === 'grid'} onClick={() => changeLibraryView('grid')}>Grid</button>
               <button aria-pressed={libraryView === 'list'} onClick={() => changeLibraryView('list')}>List</button>
             </div></div>
             {visibleRecipes.length ? <div className={`recipe-library ${libraryView === 'list' ? 'recipe-library-list' : ''}`} aria-label="Recipes">
-              {visibleRecipes.map(item => <button className="recipe-card" key={item.id} onClick={() => openRecipe(item.id)}>
-                <span className="eyebrow">{categoryLabelByIdentity.get(categoryIdentities[item.id]) || 'RECIPE'}</span><strong>{item.payload.recipe.title}</strong>
-                {item.payload.recipe.description && <span>{item.payload.recipe.description}</span>}<span className="recipe-card-link">View recipe →</span>
-              </button>)}
-            </div> : <section className="empty-state"><h2>{query || selectedCategory || selectedTag || maxMinutes || favoritesOnly ? 'No recipes match' : 'Your cookbook is ready'}</h2><p>{query || selectedCategory || selectedTag || maxMinutes || favoritesOnly ? 'Try another search or filter.' : 'Recipes you add will appear here.'}</p>{(query || selectedCategory || selectedTag || maxMinutes || favoritesOnly) && <button className="secondary" onClick={() => { setQuery(''); setSelectedCategory(''); setSelectedTag(''); setMaxMinutes(''); setFavoritesOnly(false); }}>Clear search and filters</button>}</section>}
+              {visibleRecipes.map(item => <article className="recipe-card" key={item.id}>
+                <button className="recipe-card-open" onClick={() => openRecipe(item.id)}><span className="eyebrow">{categoryLabelByIdentity.get(categoryIdentities[item.id]) || 'RECIPE'}</span><strong>{item.payload.recipe.title}</strong>
+                  {item.payload.recipe.description && <span>{item.payload.recipe.description}</span>}<span className="recipe-card-link">View recipe →</span>
+                </button><button className="favorite-toggle" aria-label={favoriteIds.includes(item.id) ? 'Remove from favorites' : 'Add to favorites'} aria-pressed={favoriteIds.includes(item.id)} onClick={() => toggleFavorite(item.id)}>{favoriteIds.includes(item.id) ? '★' : '☆'}</button>
+              </article>)}
+            </div> : <section className="empty-state"><h2>{section === 'favorites' ? 'No favorite recipes' : query || selectedCategory || selectedTag || maxMinutes || favoritesOnly ? 'No recipes match' : 'Your cookbook is ready'}</h2><p>{section === 'favorites' ? 'Use the star on a recipe to add it here.' : query || selectedCategory || selectedTag || maxMinutes || favoritesOnly ? 'Try another search or filter.' : 'Recipes you add will appear here.'}</p>{(query || selectedCategory || selectedTag || maxMinutes || favoritesOnly) && <button className="secondary" onClick={() => { setQuery(''); setSelectedCategory(''); setSelectedTag(''); setMaxMinutes(''); setFavoritesOnly(false); }}>Clear search and filters</button>}</section>}
             {recipes.length < total && <button className="secondary load-more" disabled={loadingMore} onClick={() => void loadMore()}>{loadingMore ? 'Loading…' : 'Load more recipes'}</button>}
           </>}
           </section>
@@ -255,7 +320,7 @@ function App() {
           <ImportRecipe />
         </> : section === 'categories' ? <section className="category-page" aria-label="Recipe categories">
           {recipesLoading ? <p className="empty-state" role="status">Loading categories…</p> : recipesError ? <p className="empty-state" role="alert">{recipesError}</p> : categories.length ? <div className="category-grid">{categories.map(category => <button className="category-card" key={category.identity} onClick={() => { setSelectedCategory(category.identity); setSection('cookbook'); }}><span className="eyebrow">CATEGORY</span><strong>{category.label}</strong><span>{category.count} recipes</span></button>)}</div> : <section className="empty-state"><h2>No categories yet</h2><p>Add a primary category while editing a recipe, and it will appear here.</p></section>}
-        </section> : <section className="empty-state"><h2>{section === 'favorites' ? 'No favorites yet' : 'Settings'}</h2>
+        </section> : <section className="empty-state"><h2>Settings</h2>
           <p>{section === 'settings' ? 'Choose your preferred color theme from the navigation.' : 'Recipes you add will appear here.'}</p></section>}
         <footer>Local access only</footer>
       </main>

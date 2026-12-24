@@ -154,6 +154,8 @@ def test_sqlite_search_multi_term_ranking_filters_sorting_pagination_and_favorit
 
     by_time = api.post('/api/recipes/search', json={'sort': 'time'}, headers=ORIGIN).json()['items']
     assert [item['id'] for item in by_time] == [ids[0], ids[1], ids[2]]
+    by_added = api.post('/api/recipes/search', json={'sort': 'added'}, headers=ORIGIN).json()['items']
+    assert [item['id'] for item in by_added] == [ids[2], ids[1], ids[0]]
     limited = api.post('/api/recipes/search', json={'limit': 1, 'offset': 1}, headers=ORIGIN).json()
     assert limited['total'] == 3 and len(limited['items']) == 1 and limited['items'][0]['id'] == ids[0]
     assert api.post('/api/recipes/search', json={'query': 'tomato basil absent'}, headers=ORIGIN).json()['total'] == 0
