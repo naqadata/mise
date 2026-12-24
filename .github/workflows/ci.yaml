@@ -5,7 +5,6 @@ on:
   push:
     branches:
       - main
-  workflow_dispatch:
 
 permissions:
   contents: read
@@ -68,59 +67,6 @@ jobs:
         run: |
           if [ -n "$GITHUB_WORKSPACE" ] && [ -d "$GITHUB_WORKSPACE" ]; then
             find "$GITHUB_WORKSPACE" -mindepth 1 -maxdepth 1 -exec rm -rf -- {} +
-          fi
-
-  deploy:
-    name: deploy production
-    needs: [quality, guest-listener-regression]
-    if: >-
-      success() &&
-      (github.event_name == 'push' || github.event_name == 'workflow_dispatch') &&
-      github.ref == 'refs/heads/main' &&
-      vars.MISE_SELF_HOSTED_ENABLED == 'true' &&
-      vars.MISE_47_RECOVERY_ACCEPTED == 'true' &&
-      vars.MISE_AUTO_DEPLOY_ENABLED == 'true'
-    runs-on: [self-hosted, Linux, X64, mise-ci]
-    environment: production
-    timeout-minutes: 20
-    concurrency:
-      group: mise-production-deploy
-      cancel-in-progress: false
-    steps:
-      - name: Check out the exact CI-tested revision
-        uses: actions/checkout@v7
-        with:
-          ref: ${{ github.sha }}
-          fetch-depth: 0
-
-      - name: Reject a stale main revision
-        shell: bash
-        run: |
-          set -euo pipefail
-          current_main=$(git ls-remote origin refs/heads/main | cut -f1)
-          if [[ -z "$current_main" || "$current_main" != "$GITHUB_SHA" ]]; then
-            echo "Refusing stale deployment: tested=$GITHUB_SHA current_main=${current_main:-missing}" >&2
-            exit 1
-          fi
-
-      - name: Prepare pinned deployment SSH access
-        env:
-          MISE_DEPLOY_HOST: ${{ vars.MISE_DEPLOY_HOST }}
-          MISE_DEPLOY_USER: ${{ vars.MISE_DEPLOY_USER }}
-          MISE_DEPLOY_PORT: ${{ vars.MISE_DEPLOY_PORT }}
-          MISE_DEPLOY_HOST_KEY: ${{ vars.MISE_DEPLOY_HOST_KEY }}
-          MISE_DEPLOY_SSH_KEY: ${{ secrets.MISE_DEPLOY_SSH_KEY }}
-        run: python3 scripts/prepare_ci_deploy_ssh.py
-
-      - name: Deploy the tested revision
-        run: python3 scripts/deploy.py deploy mise-production "$GITHUB_SHA"
-
-      - name: Remove temporary deployment credentials
-        if: always()
-        shell: bash
-        run: |
-          if [[ -n "${MISE_SSH_CONFIG:-}" && "$MISE_SSH_CONFIG" == "$RUNNER_TEMP"/mise-production-ssh-*/ssh_config ]]; then
-            rm -rf -- "${MISE_SSH_CONFIG%/ssh_config}"
           fi
 
   guest-listener-regression:
