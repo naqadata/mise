@@ -188,7 +188,7 @@ if [ "$action" = deploy ]; then
   fi
   docker build --file "$DEPLOY_ROOT/releases/$release/deploy/Dockerfile" \
     --label "org.opencontainers.image.revision=$release" --tag "$image" "$DEPLOY_ROOT/releases/$release"
-  if [ -e "$DEPLOY_ROOT/current" ]; then snapshot_root="$DEPLOY_ROOT/current"; else snapshot_root="$DEPLOY_ROOT"; fi
+  if [ -e "$DEPLOY_ROOT/current" ]; then snapshot_root="$DEPLOY_ROOT/current"; else snapshot_root="$DEPLOY_ROOT/releases/$release"; fi
   run_operator "$snapshot_root" snapshot
 else
   [ -n "$previous" ] && [ -n "$previous_image" ] && [ -n "$previous_schema" ] || { echo 'No previous image is recorded' >&2; exit 1; }

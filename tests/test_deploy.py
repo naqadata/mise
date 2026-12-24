@@ -135,6 +135,7 @@ def test_first_managed_deploy_builds_snapshots_checks_health_and_records_release
     assert "docker inspect --format {{.Config.Image}} mise-test-api-1" in calls
     assert "docker build" in calls
     assert "run --rm --no-deps api python -m mise_api.backup create" in calls
+    assert f"-f {tmp_path / 'releases' / sha}/compose.private.yaml" in calls
     assert "docker compose" in calls and " up -d --no-build" in calls
     assert "exec -T importer python -m mise_api.importer status" in calls
 
