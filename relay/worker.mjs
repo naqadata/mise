@@ -9,7 +9,7 @@ const MCP_TRANSPORT_BYTES = 256 * 1024;
 const PREVIEW_VALIDITY = 10 * 60;
 const RELAY_REQUEST_TTL = 180, RELAY_REQUEST_CAP = 30, RELAY_REQUEST_PAGE = 30;
 const RELAY_ARGUMENT_BYTES = 16 * 1024, RELAY_RESULT_BYTES = 64 * 1024;
-const RELAY_OPERATIONS = new Set(['relay.health']);
+const RELAY_OPERATIONS = new Set(['relay.health','recipe.search','recipe.get']);
 const json = (data, status = 200) => new Response(JSON.stringify(data), { status, headers: { 'content-type': 'application/json', 'cache-control': 'no-store', 'x-content-type-options': 'nosniff' } });
 const now = () => Math.floor(Date.now() / 1000);
 const digestPattern = /^[0-9a-f]{64}$/;
@@ -40,13 +40,24 @@ async function cleanup(db, t) { await db.prepare('DELETE FROM submissions WHERE 
 async function cleanupRelayRequests(db, t) {
   await db.prepare('DELETE FROM relay_requests WHERE id IN (SELECT id FROM relay_requests WHERE expires_at <= ? ORDER BY expires_at,created,id LIMIT 100)').bind(t).run();
 }
-function relayRequestInput(args) {
+function recipeRetrievalEnabled(env) { return env.RECIPE_RETRIEVAL_ENABLED === 'true'; }
+function relayRequestInput(args, env) {
   if (!args || Object.keys(args).sort().join(',') !== 'arguments,id,operation' ||
       typeof args.id !== 'string' || !uuidPattern.test(args.id.toLowerCase()) ||
       typeof args.operation !== 'string' || !RELAY_OPERATIONS.has(args.operation) ||
       !args.arguments || typeof args.arguments !== 'object' || Array.isArray(args.arguments)) return null;
   if (args.operation === 'relay.health' && (Object.keys(args.arguments).sort().join(',')!=='component' ||
       !['relay','worker'].includes(args.arguments.component))) return null;
+  if (args.operation !== 'relay.health' && !recipeRetrievalEnabled(env)) return null;
+  if (args.operation === 'recipe.search') {
+    if (Object.keys(args.arguments).sort().join(',') !== 'query' || typeof args.arguments.query !== 'string' ||
+        !args.arguments.query.trim() || args.arguments.query.length > 200) return null;
+    const terms=args.arguments.query.match(/[\p{L}\p{N}_]+/gu) || [];
+    if (!terms.length || terms.length > 20) return null;
+  }
+  if (args.operation === 'recipe.get' && (Object.keys(args.arguments).sort().join(',') !== 'recipeId' ||
+      typeof args.arguments.recipeId !== 'string' || args.arguments.recipeId !== args.arguments.recipeId.toLowerCase() ||
+      !uuidPattern.test(args.arguments.recipeId))) return null;
   let argumentsJson, requestJson;
   try {
     argumentsJson = canonicalize(args.arguments);
@@ -56,8 +67,8 @@ function relayRequestInput(args) {
   return {id:args.id.toLowerCase(),operation:args.operation,argumentsJson,
     fingerprint:createHash('sha256').update(requestJson).digest('hex')};
 }
-async function submitRelayRequest(db, args) {
-  const input=relayRequestInput(args);
+async function submitRelayRequest(db, args, env) {
+  const input=relayRequestInput(args,env);
   if (!input) return {error:'invalid request'};
   const t=now();
   await cleanupRelayRequests(db,t);
@@ -104,6 +115,17 @@ async function completeRelayRequest(db, data) {
   if (row.fingerprint!==data.fingerprint) return json({error:'conflict'},409);
   if (row.result_json!==resultJson) return json({error:'conflict'},409);
   return json({state:'completed'});
+}
+function workerRequestTool(env) {
+  const recipeOperations = recipeRetrievalEnabled(env);
+  const operationSchemas = [
+    {type:'object',description:'Transport health check only.',properties:{component:{enum:['relay','worker']}},required:['component'],additionalProperties:false},
+    ...(recipeOperations ? [
+      {type:'object',description:'Search local recipes. Returns at most ten minimal summaries; when multiple matches exist, choose a returned stable ID before calling recipe.get. Refine the query when hasMore is true.',properties:{query:{type:'string',minLength:1,maxLength:200}},required:['query'],additionalProperties:false},
+      {type:'object',description:'Retrieve the canonical local recipe payload and current revision by a stable ID returned from recipe.search.',properties:{recipeId:{type:'string',format:'uuid'}},required:['recipeId'],additionalProperties:false}
+    ] : [])
+  ];
+  return {name:'worker_request',description:'Submit a short-lived request to one explicitly allowlisted home-worker operation. Requests expire after 180 seconds; poll request_status using the returned correlation ID. Recipe search and retrieval are available only after the hosted acceptance gates are verified and explicitly enabled.',inputSchema:{type:'object',additionalProperties:false,properties:{id:{type:'string',format:'uuid'},operation:{enum:recipeOperations?['relay.health','recipe.search','recipe.get']:['relay.health']},arguments:{oneOf:operationSchemas}},required:['id','operation','arguments']}};
 }
 async function submit(db, envelope) {
   let digest;
@@ -159,7 +181,7 @@ async function mcp(req, env) {
     {name:'preview',description:'Validate and return a recipe snapshot and short-lived preview token bound to its submission ID, duplicate policy and digest. This does not queue or save recipe content; it stores only bounded-lived token metadata. Extract only the latest agreed recipe from the current conversation; omit unknown facts. Dry ingredients use grams and liquids use US volume only when the source supports that unit. Never infer density conversions. Ask about material missing facts. Preview does not check the home cookbook; the home importer performs authoritative duplicate detection. Call submit only after the user explicitly approves this exact preview. The token proves a server preview occurred, not human approval.',inputSchema:{type:'object',additionalProperties:false,properties:{submissionId:{type:'string',format:'uuid'},duplicatePolicy:{enum:['review','allow_identical']},payload:{type:'object'}},required:['submissionId','duplicatePolicy','payload']}},
     {name:'submit',description:'Queue an exact previewed snapshot only after explicit user approval of that snapshot. Pass the same submissionId, duplicatePolicy, payload and previewToken returned by preview. Do not revise content between preview and approval. Default duplicatePolicy to review. Platform confirmation must remain enabled. The token does not prove human approval. Matching retries for an already accepted submission return the existing idempotent receipt.',inputSchema:{type:'object',additionalProperties:false,properties:{submissionId:{type:'string',format:'uuid'},duplicatePolicy:{enum:['review','allow_identical']},payload:{type:'object'},previewToken:{type:'string',pattern:'^[a-f0-9]{64}$'}},required:['submissionId','duplicatePolicy','payload','previewToken']}},
     {name:'receipt_status',description:'Read the state for a submission previously sent by this owner. Returns queued, imported, review, rejected, or not found without returning recipe content.',inputSchema:{type:'object',additionalProperties:false,properties:{id:{type:'string',format:'uuid'}},required:['id']}},
-    {name:'worker_request',description:'Submit one short-lived request to an explicitly allowlisted home-worker operation. The worker is outbound-only; this returns a correlation ID for later status checks.',inputSchema:{type:'object',additionalProperties:false,properties:{id:{type:'string',format:'uuid'},operation:{enum:['relay.health']},arguments:{type:'object',additionalProperties:false,properties:{component:{enum:['relay','worker']}},required:['component']}},required:['id','operation','arguments']}},
+    workerRequestTool(env),
     {name:'request_status',description:'Check a worker request by its original correlation ID. Returns pending, completed with its bounded result, expired, or not found.',inputSchema:{type:'object',additionalProperties:false,properties:{id:{type:'string',format:'uuid'}},required:['id']}}
   ]};
   else if (rpc.method === 'tools/call') {
@@ -174,7 +196,7 @@ async function mcp(req, env) {
       else if (name === 'receipt_status' && args && Object.keys(args).length === 1 && typeof args.id === 'string' && uuidPattern.test(args.id.toLowerCase())) {
         const row = await env.DB.prepare('SELECT digest,created,terminal_at,outcome FROM submissions WHERE id = ? AND (terminal_at IS NULL OR terminal_at > ?)').bind(args.id.toLowerCase(),now()-RETENTION).first();
         value = row ? {state:row.terminal_at === null ? 'queued' : row.outcome, digest:row.digest, stale:row.terminal_at === null && row.created <= now()-STALE} : {error:'not found'};
-      } else if (name === 'worker_request') value = await submitRelayRequest(env.DB,args);
+      } else if (name === 'worker_request') value = await submitRelayRequest(env.DB,args,env);
       else if (name === 'request_status' && args && Object.keys(args).length === 1) value = await relayRequestStatus(env.DB,args.id);
       else if (name === 'schema' && args && Object.keys(args).length === 0) value = {schemaVersion:1, envelope:submissionSchema, maxBytes:MAX_JSON_BYTES};
       else value = {error:'invalid operation'};
@@ -222,4 +244,7 @@ export default { async fetch(req,env) {
     }
     return json({error:'not found'},404);
   } catch { return json({error:'unavailable'},503); }
+}, async scheduled(_controller,env) {
+  if (!env.DB) throw new Error('D1 binding unavailable');
+  await cleanupRelayRequests(env.DB,now());
 } };
