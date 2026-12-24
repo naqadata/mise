@@ -91,3 +91,43 @@ def test_upload_uses_sha_only_in_remote_shell_and_copies_tar_first(monkeypatch: 
     payload = shlex.split(calls[2][-1])[-1]
     syntax = subprocess.run(["sh", "-n", "-c", payload], capture_output=True, text=True, check=False)
     assert syntax.returncode == 0, syntax.stderr
+
+
+def test_remote_uses_explicit_ephemeral_ssh_config_when_configured(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    calls: list[list[str]] = []
+
+    def fake_run(args: list[str], *, capture: bool = False) -> str:
+        calls.append(args)
+        return ""
+
+    def fake_subprocess(args: list[str], **_kwargs: object) -> subprocess.CompletedProcess[str]:
+        calls.append(args)
+        return subprocess.CompletedProcess(args, 0)
+
+    config = tmp_path / "ssh_config"
+    config.write_text("Host mise-production\n", encoding="utf-8")
+    monkeypatch.setenv("MISE_SSH_CONFIG", str(config))
+    monkeypatch.setattr(deploy, "run", fake_run)
+    monkeypatch.setattr(deploy.subprocess, "run", fake_subprocess)
+    archive = tmp_path / "source.tar"
+    archive.write_bytes(b"synthetic")
+    operator = tmp_path / "private-release-remote.sh"
+    operator.write_text("#!/bin/sh\n", encoding="utf-8")
+
+    deploy.remote("mise-production", "deploy", "a" * 40, archive, "b" * 40, operator)
+
+    assert calls[0][:3] == ["scp", "-F", str(config)]
+    assert calls[1][:3] == ["scp", "-F", str(config)]
+    assert calls[2][:3] == ["ssh", "-F", str(config)]
+
+
+def test_remote_rejects_symlinked_ssh_config(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    target = tmp_path / "target"
+    target.write_text("Host mise-production\n", encoding="utf-8")
+    link = tmp_path / "ssh_config"
+    link.symlink_to(target)
+    monkeypatch.setenv("MISE_SSH_CONFIG", str(link))
+    with pytest.raises(deploy.DeployError, match="absolute regular file"):
+        deploy.remote("mise-production", "status")

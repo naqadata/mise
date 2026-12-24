@@ -77,14 +77,22 @@ def remote(
     operator_file: Path | None = None,
 ) -> None:
     validate_host(host)
+    ssh_config = os.environ.get("MISE_SSH_CONFIG")
+    if ssh_config:
+        config_path = Path(ssh_config)
+        if not config_path.is_absolute() or not config_path.is_file() or config_path.is_symlink():
+            raise DeployError("MISE_SSH_CONFIG must name an absolute regular file")
+        ssh_options = ["-F", str(config_path)]
+    else:
+        ssh_options = []
     if action == "deploy":
         assert sha and archive and operator_sha and operator_file
         if not SHA.fullmatch(operator_sha):
             raise DeployError("unable to resolve the committed deployment operator revision")
         remote_archive = f"/tmp/mise-release-{sha}.tar"
         operator_archive = f"/tmp/mise-operator-{operator_sha}.tar"
-        run(["scp", "-q", str(archive), f"{host}:{remote_archive}"])
-        run(["scp", "-q", str(operator_file), f"{host}:{operator_archive}"])
+        run(["scp", *ssh_options, "-q", str(archive), f"{host}:{remote_archive}"])
+        run(["scp", *ssh_options, "-q", str(operator_file), f"{host}:{operator_archive}"])
         # Both paths are tracked release/operator inputs; recipe data and configuration are excluded.
         command = (
             f"sudo -n sh -c 'set -eu; mkdir -p /opt/mise/releases /opt/mise/deploy-tools/{operator_sha}; "
@@ -100,7 +108,7 @@ def remote(
         )
     else:
         command = f"sudo -n sh /opt/mise/deploy-tools/current/scripts/private-release-remote.sh {action}"
-    result = subprocess.run(["ssh", "-o", "BatchMode=yes", host, command], text=True, check=False)
+    result = subprocess.run(["ssh", *ssh_options, "-o", "BatchMode=yes", host, command], text=True, check=False)
     if result.returncode:
         raise DeployError(f"Deployment host {host} {action} failed with exit code {result.returncode}")
 

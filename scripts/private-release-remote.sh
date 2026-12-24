@@ -118,6 +118,22 @@ compose_update() {
   if ! health_check "$1"; then return 1; fi
   set_current_link "$1"
 }
+verify_running_release() {
+  expected_revision=$1
+  expected_image="mise:$expected_revision"
+  for service in api importer; do
+    actual=$(docker inspect --format '{{.Config.Image}}' "${MISE_PROJECT_NAME}-${service}-1") || return 1
+    if [ "$actual" != "$expected_image" ]; then
+      echo "$service is running unexpected image $actual" >&2
+      return 1
+    fi
+  done
+  running_revision=$(docker inspect --format '{{index .Config.Labels "org.opencontainers.image.revision"}}' "${MISE_PROJECT_NAME}-api-1") || return 1
+  if [ "$running_revision" != "$expected_revision" ]; then
+    echo "API is running revision ${running_revision:-unknown}, expected $expected_revision" >&2
+    return 1
+  fi
+}
 cleanup_releases() {
   find "$DEPLOY_ROOT/releases" -mindepth 1 -maxdepth 1 -type d -regextype posix-extended -regex '.*/[0-9a-f]{40,64}' -printf '%T@ %f\n' |
     sort -rn | awk -v current="$1" -v previous="$2" '
@@ -134,7 +150,6 @@ cleanup_releases() {
 set -a
 . "$CONFIG_FILE"
 set +a
-read_state
 if [ "$action" != status ]; then
   if ! mkdir "$DEPLOY_ROOT/deploy.lock" 2>/dev/null; then
     echo 'Another Mise deployment is in progress (or a stale deploy.lock needs operator inspection)' >&2
@@ -142,6 +157,7 @@ if [ "$action" != status ]; then
   fi
   trap 'rmdir "$DEPLOY_ROOT/deploy.lock" 2>/dev/null || true' EXIT
 fi
+read_state
 
 if [ "$action" = refresh ]; then
   [ -L "$DEPLOY_ROOT/current" ] && [ -d "$DEPLOY_ROOT/current" ] || {
@@ -182,6 +198,14 @@ if [ "$action" = deploy ]; then
   test -d "$DEPLOY_ROOT/releases/$REVISION" || { echo 'staged release not found' >&2; exit 1; }
   release=$REVISION
   image="mise:$release"
+  if [ "$current" = "$release" ] && [ "$current_image" = "$image" ] && verify_running_release "$release"; then
+    if health_check "$release"; then
+      printf 'deployed_revision=%s\nprevious_revision=%s\nimage=%s\ndeployment=no-op\n' \
+        "$release" "${previous:-none}" "$image"
+      exit 0
+    fi
+    echo 'Current release failed no-op health validation; continuing with guarded deployment' >&2
+  fi
   old_image=$(docker inspect --format '{{.Config.Image}}' "${MISE_PROJECT_NAME}-api-1")
   if [ -n "$current" ] && [ "$old_image" = "$current_image" ]; then
     old_id=$current
@@ -216,6 +240,9 @@ if ! compose_update "$release" "$image"; then
 fi
 if [ "$action" = rollback ]; then
   write_state "$previous" "$current" "$image" "$old_image" "$previous_schema" "$current_schema"
+elif [ "$current" = "$release" ]; then
+  write_state "$release" "$previous" "$image" "$previous_image" "$target_schema" "$previous_schema"
+  cleanup_releases "$release" "$previous"
 else
   write_state "$release" "$old_id" "$image" "$old_image" "$target_schema" "$old_schema"
   cleanup_releases "$release" "$old_id"

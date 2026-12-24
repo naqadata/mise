@@ -75,3 +75,74 @@ services while diagnosing a deployment.
 
 Status and rollback become available after the first managed release establishes
 the `/opt/mise/current` link and deployment state file.
+
+## GitHub Actions deployment
+
+The `CI / deploy production` job runs after `quality` passes for a push to
+`main`. It checks out `github.sha`, verifies that SHA is still the current
+`main` tip, and passes the same immutable SHA to the MISE-49 deployment client.
+Pull requests, failed quality jobs, non-main dispatches, stale queued revisions
+and deployments when the feature switch is off cannot reach the guest. Main
+workflow runs and production deploy jobs are serialized without cancelling an
+active deployment. The guest deployment lock also protects Dax's manual deploy,
+rollback and address-refresh operations.
+
+Automation stays disabled until the MISE-47 recovery acceptance is complete.
+Keep repository variables `MISE_47_RECOVERY_ACCEPTED` unset and
+`MISE_AUTO_DEPLOY_ENABLED` unset or set to `false` until the owner has accepted
+scheduled transfer, an asset-bearing restore, clean-guest recovery and measured
+RPO/RTO. To enable later, first set `MISE_47_RECOVERY_ACCEPTED=true` after
+recording that evidence, review the production target below, then set
+`MISE_AUTO_DEPLOY_ENABLED=true`. Both values are required by the job guard.
+Setting `MISE_AUTO_DEPLOY_ENABLED=false` disables newly evaluated workflow jobs
+without changing the running release.
+
+Use the GitHub `production` Environment and restrict its deployment branches to
+`main`. Keep environment reviewer requirements empty if merge-to-main
+deployment is intended to run unattended. Define these environment variables:
+
+| Variable | Value |
+| --- | --- |
+| `MISE_DEPLOY_HOST` | SSH endpoint reachable from `mise-runner`; use the stable Cortana route selected for the guest. |
+| `MISE_DEPLOY_USER` | Dedicated guest deployment account with only the existing MISE-49 deployment privileges required on `mise-prod`. |
+| `MISE_DEPLOY_PORT` | SSH port at that endpoint; defaults to `22`. |
+| `MISE_DEPLOY_HOST_KEY` | Pinned host public key as `algorithm base64-key`, for example `ssh-ed25519 AAAA…`; obtain it from the guest console and verify the fingerprint. |
+
+Store the dedicated private identity as Environment secret
+`MISE_DEPLOY_SSH_KEY`. Do not reuse Paul's Dax operator key. The job writes the
+key, strict `known_hosts` entry and SSH config under the runner's temporary
+directory with restrictive permissions. It disables agent forwarding and
+rejects unknown or changed host keys. No key or production host configuration
+is checked into the repository. Verify the route works from `mise-runner` and
+remains LAN-only before setting the feature switch.
+
+### Rotation, disablement and recovery
+
+For rotation, install a new public key for the dedicated account while the
+current key still works, verify the guest console fingerprint, replace
+`MISE_DEPLOY_SSH_KEY` and `MISE_DEPLOY_HOST_KEY` together, then make a controlled
+deployment and confirm its revision and health. Remove the old authorized key
+from the guest after the new key succeeds. If host address or SSH port changes,
+update the corresponding environment variable and verify the route from
+`mise-runner` before enabling automation again.
+
+To stop new automatic deployments, set `MISE_AUTO_DEPLOY_ENABLED=false` and
+cancel any deployment job already waiting in the GitHub Actions queue. An
+active deployment is allowed to finish because the deployment lock and
+non-cancelling concurrency protect its health check and rollback path. For an
+incident, leave automation disabled, inspect the failed GitHub Actions job and
+run `just deploy-status mise-prod` from Dax. Use `just deploy-rollback mise-prod`
+for a compatible prior image. The guarded release operator preserves snapshots
+and refuses an incompatible schema rollback; for incompatible database changes,
+use the verified snapshot procedure in [backup and restore](backup-restore.md).
+After the cause is corrected, verify the running SHA, API health and importer
+status from Dax before re-enabling the workflow.
+
+Manual Dax commands remain available and do not depend on GitHub deployment
+secrets:
+
+```sh
+just deploy mise-prod REVIEWED_COMMIT_SHA
+just deploy-status mise-prod
+just deploy-rollback mise-prod
+```
