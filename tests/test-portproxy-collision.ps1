@@ -15,7 +15,7 @@ function Get-VMNetworkAdapter {
 }
 function Get-NetFirewallRule { param([string] $DisplayName, [string] $ErrorAction); $null }
 function New-NetFirewallRule {
-    param([string] $DisplayName, [string] $Direction, [string] $Action, [bool] $Enabled,
+    param([string] $DisplayName, [string] $Direction, [string] $Action, [string] $Enabled,
         [string] $Protocol, [ipaddress] $LocalAddress, [int] $LocalPort, [string] $RemoteAddress,
         [string] $InterfaceAlias, [string] $Profile)
     $global:mutated = $true
