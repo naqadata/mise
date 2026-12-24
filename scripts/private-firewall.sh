@@ -7,7 +7,7 @@ set -a
 . "$MISE_CONFIG_FILE"
 set +a
 : "${MISE_BIND_ADDRESS:?}" "${MISE_HTTP_PORT:?}" "${MISE_TRUSTED_CIDR:?}" "${MISE_LAN_INTERFACE:?}"
-python3 -c 'import ipaddress,os; a=ipaddress.ip_address(os.environ["MISE_BIND_ADDRESS"]); n=ipaddress.ip_network(os.environ["MISE_TRUSTED_CIDR"],strict=True); p=int(os.environ["MISE_HTTP_PORT"]); assert a.version == 4 and n.version == 4 and a in n and a.is_private and 1 <= p <= 65535' || { echo 'Invalid private IPv4 firewall configuration' >&2; exit 1; }
+python3 -c 'import ipaddress,os; a=ipaddress.ip_address(os.environ["MISE_BIND_ADDRESS"]); n=ipaddress.ip_network(os.environ["MISE_TRUSTED_CIDR"],strict=True); p=int(os.environ["MISE_HTTP_PORT"]); assert a.version == 4 and n.version == 4 and a.is_private and not a.is_unspecified and n.is_private and 1 <= p <= 65535' || { echo 'Invalid private IPv4 firewall configuration' >&2; exit 1; }
 case "$MISE_LAN_INTERFACE" in *[!a-zA-Z0-9_.-]*|'') echo 'Invalid LAN interface' >&2; exit 1;; esac
 python3 -c 'import os,sys; active=int(os.environ["MISE_HTTP_PORT"]); raw=os.environ.get("MISE_RETIRED_LISTENER_PORTS",""); ports=[p.strip() for p in raw.split(",") if p.strip()]; ok=all(p.isdecimal() and 1 <= int(p) <= 65535 and int(p) != active for p in ports); sys.exit(0 if ok else 1)' || { echo 'Invalid or active retired listener port' >&2; exit 1; }
 iptables -nL DOCKER-USER >/dev/null

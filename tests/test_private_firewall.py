@@ -98,3 +98,12 @@ def test_firewall_verification_failure_prevents_success(tmp_path: Path) -> None:
     result = run_firewall(tmp_path, config_file(tmp_path), state, log, FIREWALL_TEST_DROP_INSERT="1")
     assert result.returncode != 0
     assert "Required Docker forwarding restriction is missing" in result.stderr
+
+
+def test_firewall_allows_a_separate_single_host_proxy_source(tmp_path: Path) -> None:
+    state, log = fake_iptables(tmp_path)
+    config = config_file(tmp_path)
+    config.write_text(config.read_text().replace("192.168.10.0/24", "192.168.10.1/32"))
+    result = run_firewall(tmp_path, config, state, log)
+    assert result.returncode == 0, result.stderr
+    assert any("! -s 192.168.10.1/32 -j DROP" in rule for rule in json.loads(state.read_text()))

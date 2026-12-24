@@ -1,5 +1,17 @@
 # Mise CI runner
 
+## Default Switch recovery checkpoint
+
+After the targeted rollback of the experimental `mise-prod-lan` switch, the
+original `mise-runner` was started and GitHub run `51424273711` completed
+successfully on that runner. The rollback restored Cortana's recorded LAN
+address and route, retained the pre-existing Default Switch and FSE Switch,
+and left both runner VM assignments on Default Switch. The original runner is
+the selected runner; the replacement is outside the current implementation.
+Keep both runner VMs and disks until the selected runner passes reboot
+verification and the owner approves retirement. Preserve current host state
+privately; do not record addresses or network inventory in this repository.
+
 `CI / quality` can run on the dedicated `mise-runner` Hyper-V guest on Cortana. The owner accepts ordinary LAN connectivity from this private, single-user runner. A compromised job could reach LAN services, subject to their existing authentication and network controls. Do not place production data, secrets, or other projects' credentials in this guest.
 
 The Ubuntu 24.04 Gen 2 guest has two vCPUs, 4–6 GiB dynamic memory and an 80 GiB dynamic disk. It uses the existing Hyper-V Default Switch, with no shared host folders. The repository-scoped GitHub runner is installed under `/home/mise-ci/actions-runner`, with its work directory under `/home/mise-ci/actions-work`. It has a separate Linux service identity and a Docker daemon inside the guest. Membership of the guest's Docker group gives `mise-ci` root-equivalent control within the VM. Restrict the guest to trusted repository-controlled jobs.

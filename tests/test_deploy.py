@@ -132,6 +132,7 @@ def test_first_managed_deploy_builds_snapshots_checks_health_and_records_release
     assert "previous_image=mise:review-synthetic" in state
     assert (tmp_path / "current").resolve() == tmp_path / "releases" / sha
     calls = log.read_text()
+    assert "docker inspect --format {{.Config.Image}} mise-test-api-1" in calls
     assert "docker build" in calls
     assert "run --rm --no-deps api python -m mise_api.backup create" in calls
     assert "docker compose" in calls and " up -d --no-build" in calls

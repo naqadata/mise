@@ -146,8 +146,8 @@ fi
 if [ "$action" = status ]; then
   [ -n "$current" ] || { echo 'No managed release has been deployed yet' >&2; exit 1; }
   runner=$(basename "$(readlink "$DEPLOY_ROOT/current")")
-  image=$(docker inspect --format '{{.Config.Image}}' mise-api-1)
-  running_revision=$(docker inspect --format '{{index .Config.Labels "org.opencontainers.image.revision"}}' mise-api-1)
+  image=$(docker inspect --format '{{.Config.Image}}' "${MISE_PROJECT_NAME}-api-1")
+  running_revision=$(docker inspect --format '{{index .Config.Labels "org.opencontainers.image.revision"}}' "${MISE_PROJECT_NAME}-api-1")
   printf 'managed_revision=%s\nprevious_revision=%s\ncurrent_image=%s\nprevious_image=%s\nrunning_image=%s\nrunning_revision=%s\n' \
     "$current" "${previous:-none}" "$current_image" "${previous_image:-none}" "$image" "${running_revision:-unknown}"
   health_check "$runner" || { echo 'deployment health check failed' >&2; exit 1; }
@@ -163,7 +163,7 @@ if [ "$action" = deploy ]; then
   test -d "$DEPLOY_ROOT/releases/$REVISION" || { echo 'staged release not found' >&2; exit 1; }
   release=$REVISION
   image="mise:$release"
-  old_image=$(docker inspect --format '{{.Config.Image}}' mise-api-1)
+  old_image=$(docker inspect --format '{{.Config.Image}}' "${MISE_PROJECT_NAME}-api-1")
   if [ -n "$current" ] && [ "$old_image" = "$current_image" ]; then
     old_id=$current
     old_schema=$current_schema
