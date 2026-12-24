@@ -25,10 +25,16 @@ operator scripts needed for this release.
 ## Host setup and release layout
 
 The client requires the personal `naqadata/mise` origin, clean Git status,
-working SSH access and the existing operator privileges needed to write under
-`/opt/mise` and use Docker. This workflow adds no sudo rule. If
-those privileges or SSH host verification are unavailable, deployment stops
-before changing the installation.
+working SSH access and the guest deployment privileges needed to write under
+`/opt/mise` and use Docker. The GitHub runner uses the dedicated `mise-deploy`
+guest account. Its `authorized_keys` entry uses OpenSSH's `restrict` option,
+which disables forwarding and interactive terminal access. The account has a
+guest-local sudoers entry allowing `/bin/sh` as root, which is root-equivalent
+inside `mise-prod`; the accepted MISE-50 risk is limited to this guest and does
+not grant access to Cortana, Malcolm or other guests. Keep Paul's existing
+operator account and key intact. If deployment SSH or strict host-key
+verification is unavailable, deployment stops before changing the
+installation.
 
 The client transfers a tracked tar archive to a temporary path and installs it
 as `/opt/mise/releases/<commit-sha>`. It also installs the committed deployment
@@ -93,24 +99,26 @@ rerun CI. Automatic and manual deployment runs share one non-cancelling
 concurrency group. The guest deployment lock also protects Dax's manual deploy,
 rollback and address-refresh operations.
 
-Automation stays disabled until the MISE-47 recovery acceptance is complete.
-Keep repository variables `MISE_47_RECOVERY_ACCEPTED` unset and
-`MISE_AUTO_DEPLOY_ENABLED` unset or set to `false` until the owner has accepted
-scheduled transfer, an asset-bearing restore, clean-guest recovery and measured
-RPO/RTO. To enable later, first set `MISE_47_RECOVERY_ACCEPTED=true` after
-recording that evidence, review the production target below, then set
-`MISE_AUTO_DEPLOY_ENABLED=true`. Both values are required by the job guard.
+The job requires repository variables `MISE_47_RECOVERY_ACCEPTED=true` and
+`MISE_AUTO_DEPLOY_ENABLED=true`, in addition to
+`MISE_SELF_HOSTED_ENABLED=true`. The owner accepted the proportionate MISE-47
+recovery evidence and approved enabling automatic deployment on 2026-12-24.
 Setting `MISE_AUTO_DEPLOY_ENABLED=false` disables newly evaluated workflow jobs
 without changing the running release.
 
-Use the GitHub `production` Environment and restrict its deployment branches to
-`main`. Keep environment reviewer requirements empty if merge-to-main
-deployment is intended to run unattended. Define these environment variables:
+Use the GitHub `production` Environment for the SSH variables and key. This
+private repository's current GitHub plan rejects branch-protection settings,
+so the Environment has no branch policy. The workflow enforces its own branch
+boundary: automatic runs must originate from a successful push CI run on
+`main` in this repository, and manual dispatch must run from `main`; both paths
+also verify that the exact successful CI SHA is still the current `main` tip.
+The Environment has no reviewer requirement because owner-approved main-branch
+deployments are intended to run unattended. Define these environment variables:
 
 | Variable | Value |
 | --- | --- |
-| `MISE_DEPLOY_HOST` | SSH endpoint reachable from `mise-runner`; use the stable Cortana route selected for the guest. |
-| `MISE_DEPLOY_USER` | Dedicated guest deployment account with only the existing MISE-49 deployment privileges required on `mise-prod`. |
+| `MISE_DEPLOY_HOST` | `mise-prod.mshome.net`, resolved by Hyper-V Default Switch DNS from the existing runner. This tracks the guest across Default Switch IP changes and requires no extra SSH port forward. |
+| `MISE_DEPLOY_USER` | Dedicated `mise-deploy` guest account. Its restricted SSH key has no forwarding or TTY; its `/bin/sh` sudo rule is root-equivalent only inside `mise-prod`. |
 | `MISE_DEPLOY_PORT` | SSH port at that endpoint; defaults to `22`. |
 | `MISE_DEPLOY_HOST_KEY` | Pinned host public key as `algorithm base64-key`, for example `ssh-ed25519 AAAA…`; obtain it from the guest console and verify the fingerprint. |
 
