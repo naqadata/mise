@@ -92,6 +92,25 @@ def test_taxonomy_suggestions_are_normalized_currently_used_and_bounded(api: Tes
     assert api.get('/api/taxonomy').json() == {'categories': [], 'tags': []}
 
 
+def test_recipe_list_exposes_backend_normalized_category_identity_without_changing_payload(api: TestClient) -> None:
+    identities = []
+    originals = ["  ＣＡＦＥ\u0301  ", "café", "Straße", "STRASSE"]
+    for category in originals:
+        document = payload()
+        document['recipe']['category'] = category
+        created = api.post('/api/recipes', json=document, headers=ORIGIN)
+        assert created.status_code == 201
+        identities.append((created.headers['location'].rsplit('/', 1)[-1], category))
+
+    result = api.get('/api/recipes?limit=100').json()
+    records = {item['id']: item for item in result['items']}
+    for recipe_id, original in identities:
+        assert records[recipe_id]['payload']['recipe']['category'] == original
+    assert [result['categoryIdentities'][recipe_id] for recipe_id, _ in identities] == [
+        'café', 'café', 'strasse', 'strasse'
+    ]
+
+
 def test_concurrent_updates_only_one_succeeds(api: TestClient) -> None:
     url = api.post('/api/recipes', json=payload(), headers=ORIGIN).headers['location']
     def update(_):

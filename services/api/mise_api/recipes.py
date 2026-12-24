@@ -12,7 +12,13 @@ from starlette.concurrency import run_in_threadpool
 
 from .backup import BackupError
 from .contract import MAX_JSON_BYTES, ContractError, parse_json, validate_recipe
-from .storage import ConflictError, NotFoundError, RecipeStore, StorageError
+from .storage import (
+    ConflictError,
+    NotFoundError,
+    RecipeStore,
+    StorageError,
+    normalize_taxonomy_value,
+)
 
 router = APIRouter(prefix="/api/recipes", tags=["recipes"])
 
@@ -70,7 +76,15 @@ async def create_recipe(request: Request):
 @router.get("")
 async def list_recipes(request: Request, limit: int = Query(25, ge=1, le=100), offset: int = Query(0, ge=0, le=10000)):
     rows = await _execute(_store(request).list, limit, offset)
-    return {"items": [_public(row) for row in rows], "limit": limit, "offset": offset}
+    return {
+        "items": [_public(row) for row in rows],
+        "categoryIdentities": {
+            row["id"]: normalize_taxonomy_value(row["payload"]["recipe"].get("category", ""))
+            for row in rows
+        },
+        "limit": limit,
+        "offset": offset,
+    }
 
 
 @router.get("/{recipe_id}")
