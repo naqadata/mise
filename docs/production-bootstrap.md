@@ -58,6 +58,15 @@ reapplies the named firewall rule each time. Verify
 firewall rule and portproxy destination. Do not bind the listener to
 `0.0.0.0` or add VPN interfaces to the trusted LAN.
 
-Address refresh files are prepared in the MISE-50 worktree. They have not been
-installed or verified across a reboot. Desktop and Android LAN access passed;
-VPN-interface rejection remains unverified.
+Address refresh files are tracked in the MISE-50 branch and are installed on
+the current private host for live validation. A guest reboot changed the
+Default Switch IPv4 address; the Cortana task retargeted the exact Mise
+portproxy to the new KVP address and the guest systemd unit reapplied its
+firewall and Compose listener while retaining the deployed immutable image.
+After the reboot the API returned health 200 and the importer reported `ok`.
+The Windows Firewall rule remained limited to the Ethernet interface and
+`10.0.1.0/24`. A request bound to the active ExpressVPN interface was blocked.
+Paul confirmed Android LAN access, and desktop access returned health 200.
+This test did not reboot Cortana itself or change the Default Switch subnet;
+the subnet-change and stale-target refusal paths have isolated PowerShell
+regression coverage.
