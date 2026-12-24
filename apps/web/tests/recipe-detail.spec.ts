@@ -17,7 +17,7 @@ async function mockApi(page: import('@playwright/test').Page, missing = false) {
   await page.route('**/api/**', route => {
     const url = new URL(route.request().url());
     if (url.pathname === '/api/health') return route.fulfill({ json: { service: 'mise-api', status: 'ok' } });
-    if (url.pathname === '/api/recipes') return route.fulfill({ json: { items: [record], limit: 100, offset: 0 } });
+    if (url.pathname === '/api/recipes/search') return route.fulfill({ json: { items: [record], categoryIdentities: { [record.id]: 'dinner' }, total: 1, allTotal: 1, categories: [{ identity: 'dinner', label: 'Dinner', count: 1 }], tags: [] } });
     if (url.pathname === `/api/recipes/${record.id}`) return route.fulfill({ status: missing ? 404 : 200, json: missing ? { detail: 'recipe not found' } : record });
     errors.push(`Unexpected API request ${url.pathname}`);
     return route.abort();

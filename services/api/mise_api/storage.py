@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 import sqlite3
 import unicodedata
 import uuid
@@ -14,7 +15,7 @@ from pathlib import Path
 from .backup import assert_writes_enabled, operation_lock
 from .contract import canonical_digest, validate_recipe
 
-SCHEMA_VERSION = 3
+SCHEMA_VERSION = 4
 MIN_SQLITE_VERSION = (3, 50, 4)
 BUSY_TIMEOUT_MS = 5000
 
@@ -85,6 +86,17 @@ MIGRATIONS = {
             last_success TEXT, updated_at TEXT NOT NULL
         )""",
     ),
+    4: (
+        "ALTER TABLE recipe_metadata ADD COLUMN category_label TEXT NOT NULL DEFAULT ''",
+        "ALTER TABLE recipe_metadata ADD COLUMN total_time_seconds INTEGER",
+        "CREATE INDEX recipe_metadata_total_time ON recipe_metadata(total_time_seconds)",
+        """CREATE TABLE recipe_search_terms (
+            recipe_id TEXT NOT NULL REFERENCES recipes(id) ON DELETE CASCADE,
+            term TEXT NOT NULL,
+            PRIMARY KEY (recipe_id, term)
+        )""",
+        "CREATE INDEX recipe_search_terms_lookup ON recipe_search_terms(term, recipe_id)",
+    ),
 }
 
 
@@ -93,8 +105,64 @@ def normalize_taxonomy_value(value: str) -> str:
     return " ".join(unicodedata.normalize("NFKC", value).casefold().split())
 
 
-def _save_metadata(connection: sqlite3.Connection, recipe_id: str, payload: dict) -> None:
+def _searchable_strings(recipe: dict) -> list[str]:
+    values: list[str] = []
+    for key in ("title", "description", "category", "cuisine", "tags", "equipment"):
+        value = recipe.get(key)
+        if isinstance(value, str):
+            values.append(value)
+        elif isinstance(value, list):
+            values.extend(item for item in value if isinstance(item, str))
+    yield_value = recipe.get("yield", {}).get("display")
+    if isinstance(yield_value, str):
+        values.append(yield_value)
+    for name, duration in recipe.get("times", {}).items():
+        if name == "other":
+            for item in duration:
+                values.extend((item.get("label", ""), item.get("duration", {}).get("display", "")))
+        else:
+            values.append(duration.get("display", ""))
+    for group in recipe.get("ingredientGroups", []):
+        values.append(group.get("name", ""))
+        for item in group.get("items", []):
+            values.extend(item.get(key, "") for key in ("name", "display", "preparation", "originalDisplay", "conversionNote"))
+            for alternative in item.get("substitutions", []):
+                values.extend(alternative.get(key, "") for key in ("name", "display", "note"))
+    for group in recipe.get("instructionGroups", []):
+        values.append(group.get("name", ""))
+        for step in group.get("steps", []):
+            values.append(step.get("text", ""))
+            values.append(step.get("duration", {}).get("display", ""))
+            values.extend(item.get("display", "") for item in step.get("temperatures", []))
+    values.extend(note.get("text", "") for note in recipe.get("notes", []))
+    values.extend(photo.get("caption", "") for photo in recipe.get("photos", []))
+    return [value for value in values if value]
+
+
+def _duration_seconds(duration: dict) -> int | None:
+    if "maxSeconds" in duration:
+        return duration["maxSeconds"]
+    return duration.get("minSeconds")
+
+
+def _total_time_seconds(recipe: dict) -> int | None:
+    times = recipe.get("times", {})
+    total = times.get("total")
+    if total is not None:
+        return _duration_seconds(total)
+    components = [times[key] for key in ("prep", "cook", "rest") if key in times]
+    components.extend(item["duration"] for item in times.get("other", []))
+    if not components:
+        return None
+    seconds = [_duration_seconds(component) for component in components]
+    if any(value is None for value in seconds):
+        return None
+    return sum(seconds)
+
+
+def _save_metadata(connection: sqlite3.Connection, recipe_id: str, payload: dict, *, extended: bool = True) -> None:
     recipe = payload["recipe"]
+    category = recipe.get("category")
     connection.execute(
         "INSERT OR REPLACE INTO recipe_metadata (recipe_id, title, category, cuisine, tags) "
         "VALUES (?, ?, ?, ?, ?)",
@@ -103,6 +171,19 @@ def _save_metadata(connection: sqlite3.Connection, recipe_id: str, payload: dict
          normalize_taxonomy_value(recipe["cuisine"]) if "cuisine" in recipe else None,
          json.dumps(sorted({normalize_taxonomy_value(tag) for tag in recipe.get("tags", [])}), ensure_ascii=False)),
     )
+    if extended:
+        category_label = " ".join(unicodedata.normalize("NFKC", category).split()) if category else ""
+        search_text = normalize_taxonomy_value(" ".join(_searchable_strings(recipe)))
+        terms = set(re.findall(r"\w+", search_text, flags=re.UNICODE))
+        connection.execute(
+            "UPDATE recipe_metadata SET category_label=?, total_time_seconds=? WHERE recipe_id=?",
+            (category_label, _total_time_seconds(recipe), recipe_id),
+        )
+        connection.execute("DELETE FROM recipe_search_terms WHERE recipe_id=?", (recipe_id,))
+        connection.executemany(
+            "INSERT INTO recipe_search_terms (recipe_id, term) VALUES (?, ?)",
+            ((recipe_id, term) for term in terms),
+        )
 
 
 class RecipeStore:
@@ -125,6 +206,9 @@ class RecipeStore:
                     for statement in MIGRATIONS[target]:
                         connection.execute(statement)
                     if target == 2:
+                        for row in connection.execute("SELECT id, payload FROM recipes"):
+                            _save_metadata(connection, row["id"], json.loads(row["payload"]), extended=False)
+                    if target == 4:
                         for row in connection.execute("SELECT id, payload FROM recipes"):
                             _save_metadata(connection, row["id"], json.loads(row["payload"]))
                     connection.execute(f"PRAGMA user_version={target}")
@@ -214,6 +298,107 @@ class RecipeStore:
                 "ORDER BY created_at, id LIMIT ? OFFSET ?", (limit, offset)
             ).fetchall()
             return [{**dict(row), "payload": json.loads(row["payload"])} for row in rows]
+        finally:
+            connection.close()
+
+    def search(
+        self,
+        *,
+        query: str,
+        category: str | None,
+        tag: str | None,
+        max_total_seconds: int | None,
+        sort: str,
+        favorite_ids: list[str],
+        favorites_only: bool,
+        limit: int,
+        offset: int,
+    ) -> dict:
+        """Search indexed recipe content and apply bounded library filters."""
+        terms = list(dict.fromkeys(re.findall(r"\w+", normalize_taxonomy_value(query), flags=re.UNICODE)))
+        clauses: list[str] = []
+        parameters: list[object] = []
+        for term in terms:
+            clauses.append("EXISTS (SELECT 1 FROM recipe_search_terms st WHERE st.recipe_id=r.id AND st.term=?)")
+            parameters.append(term)
+        if category:
+            clauses.append("m.category=?")
+            parameters.append(normalize_taxonomy_value(category))
+        if tag:
+            clauses.append("EXISTS (SELECT 1 FROM json_each(m.tags) jt WHERE jt.value=?)")
+            parameters.append(normalize_taxonomy_value(tag))
+        if max_total_seconds is not None:
+            clauses.append("m.total_time_seconds IS NOT NULL AND m.total_time_seconds<=?")
+            parameters.append(max_total_seconds)
+        if favorites_only:
+            if not favorite_ids:
+                clauses.append("0")
+            else:
+                placeholders = ",".join("?" for _ in favorite_ids)
+                clauses.append(f"r.id IN ({placeholders})")
+                parameters.extend(favorite_ids)
+        where = " AND ".join(clauses) or "1=1"
+        connection = _connect(self.path)
+        try:
+            total = connection.execute(
+                f"SELECT COUNT(*) FROM recipes r JOIN recipe_metadata m ON m.recipe_id=r.id WHERE {where}",
+                parameters,
+            ).fetchone()[0]
+            all_total = connection.execute("SELECT COUNT(*) FROM recipes").fetchone()[0]
+            order_by = {
+                "name": "m.title ASC, r.id ASC",
+                "added": "r.created_at DESC, m.title ASC, r.id ASC",
+                "modified": "r.updated_at DESC, m.title ASC, r.id ASC",
+                "time": "CASE WHEN m.total_time_seconds IS NULL THEN 1 ELSE 0 END ASC, m.total_time_seconds ASC, m.title ASC, r.id ASC",
+                "relevance": "m.title ASC, r.id ASC",
+            }[sort]
+            order_parameters: list[object] = []
+            if sort == "relevance" and terms:
+                title_hits = " + ".join("CASE WHEN instr(m.title, ?) > 0 THEN 1 ELSE 0 END" for _ in terms)
+                order_by = f"CASE WHEN m.title=? THEN 3 WHEN instr(m.title, ?) > 0 THEN 2 ELSE 1 END DESC, ({title_hits}) DESC, m.title ASC, r.id ASC"
+                order_parameters = [normalize_taxonomy_value(query), normalize_taxonomy_value(query), *terms]
+            rows = connection.execute(
+                f"SELECT r.id, r.revision, r.created_at, r.updated_at, r.payload, m.category "
+                f"FROM recipes r JOIN recipe_metadata m ON m.recipe_id=r.id WHERE {where} "
+                f"ORDER BY {order_by} LIMIT ? OFFSET ?",
+                [*parameters, *order_parameters, limit, offset],
+            ).fetchall()
+
+            category_rows = connection.execute(
+                "SELECT category, category_label, COUNT(*) AS amount FROM recipe_metadata "
+                "WHERE category IS NOT NULL AND category<>'' GROUP BY category, category_label"
+            ).fetchall()
+            grouped_categories: dict[str, dict[str, object]] = {}
+            for row in category_rows:
+                entry = grouped_categories.setdefault(row["category"], {"count": 0, "labels": {}})
+                entry["count"] = int(entry["count"]) + row["amount"]
+                labels = entry["labels"]
+                labels[row["category_label"]] = labels.get(row["category_label"], 0) + row["amount"]
+            categories = []
+            for identity, entry in grouped_categories.items():
+                labels = entry["labels"]
+                label = min(labels, key=lambda value: (-labels[value], value.isupper(), value.casefold(), value))
+                categories.append({"identity": identity, "label": label, "count": entry["count"]})
+            categories.sort(key=lambda entry: entry["label"].casefold())
+            tags = connection.execute(
+                "SELECT j.value AS identity, COUNT(DISTINCT m.recipe_id) AS count "
+                "FROM recipe_metadata m, json_each(m.tags) j WHERE j.value<>'' "
+                "GROUP BY j.value ORDER BY j.value"
+            ).fetchall()
+            items = []
+            category_identities = {}
+            for row in rows:
+                payload = json.loads(row["payload"])
+                category_identities[row["id"]] = row["category"] or ""
+                items.append({key: row[key] for key in ("id", "revision", "created_at", "updated_at")} | {"payload": payload})
+            return {
+                "items": items,
+                "categoryIdentities": category_identities,
+                "total": total,
+                "allTotal": all_total,
+                "categories": categories,
+                "tags": [{"identity": row["identity"], "label": row["identity"], "count": row["count"]} for row in tags],
+            }
         finally:
             connection.close()
 
