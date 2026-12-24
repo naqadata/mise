@@ -6,12 +6,15 @@ import argparse
 import hashlib
 import json
 import os
+import re
 import shutil
 import stat
 import tempfile
 from pathlib import Path
 
 from mise_api.backup import BackupConfig, BackupError, BackupManager, operation_lock
+
+SNAPSHOT_PATTERN = re.compile(r"snapshot-[0-9]{8}T[0-9]{12}Z-[0-9a-f]{12}\Z")
 
 
 def _copy_asset(source: Path, relative: str, destination: Path, size: int, digest: str) -> None:
@@ -78,7 +81,52 @@ def verify_bundle(config: BackupConfig, bundle: Path, snapshot_id: str) -> None:
         raise BackupError("bundle is missing an inventoried asset")
 
 
-def create_bundle(config: BackupConfig, snapshot_id: str, destination: Path) -> Path:
+def _tree_size(root: Path) -> int:
+    total = 0
+    for path in root.rglob("*"):
+        if path.is_symlink():
+            raise BackupError("retained bundle contains a symbolic link")
+        if path.is_file():
+            total += path.stat().st_size
+        elif not path.is_dir():
+            raise BackupError("retained bundle contains a special file")
+    return total
+
+
+def prune_bundles(root: Path, *, keep: int, max_bytes: int) -> list[str]:
+    """Keep newest complete bundles within count and byte limits."""
+    if keep < 1 or max_bytes < 1:
+        raise BackupError("bundle retention limits must be positive")
+    if root.is_symlink() or not root.is_dir():
+        raise BackupError("bundle retention root must be a regular directory")
+    candidates = sorted(
+        (path for path in root.iterdir() if SNAPSHOT_PATTERN.fullmatch(path.name) and path.is_dir() and not path.is_symlink()),
+        key=lambda path: path.name,
+        reverse=True,
+    )
+    retained: list[Path] = []
+    removed: list[str] = []
+    retained_bytes = 0
+    for bundle in candidates:
+        size = _tree_size(bundle)
+        if len(retained) < keep and retained_bytes + size <= max_bytes:
+            retained.append(bundle)
+            retained_bytes += size
+            continue
+        for child in bundle.rglob("*"):
+            if child.is_dir() and not child.is_symlink():
+                child.chmod(0o700)
+            elif child.is_file() and not child.is_symlink():
+                child.chmod(0o600)
+        bundle.chmod(0o700)
+        shutil.rmtree(bundle)
+        removed.append(bundle.name)
+    return removed
+
+
+def create_bundle(
+    config: BackupConfig, snapshot_id: str, destination: Path, *, keep: int = 2, max_bytes: int = 2 * 1024**3
+) -> Path:
     """Publish a bundle only after its asset bytes match the immutable inventory."""
     manager = BackupManager(config)
     snapshot = manager.verify(snapshot_id)
@@ -103,9 +151,12 @@ def create_bundle(config: BackupConfig, snapshot_id: str, destination: Path) -> 
             for entry in entries:
                 _copy_asset(config.data_dir, entry["path"], assets, entry["size"], entry["sha256"])
             verify_bundle(config, stage, snapshot_id)
+            if _tree_size(stage) > max_bytes:
+                raise BackupError("new bundle exceeds the configured local storage limit")
             if published.exists() or published.is_symlink():
                 raise BackupError("bundle already exists")
             os.rename(stage, published)
+            prune_bundles(root, keep=keep, max_bytes=max_bytes)
         return published
     finally:
         if stage.exists():
@@ -117,11 +168,13 @@ def main() -> int:
     parser.add_argument("command", choices=("create", "verify"))
     parser.add_argument("snapshot")
     parser.add_argument("destination", type=Path)
+    parser.add_argument("--keep", type=int, default=int(os.environ.get("MISE_BACKUP_BUNDLE_RETENTION", "2")))
+    parser.add_argument("--max-bytes", type=int, default=int(os.environ.get("MISE_BACKUP_BUNDLE_MAX_BYTES", str(2 * 1024**3))))
     args = parser.parse_args()
     try:
         config = BackupConfig.from_environment()
         if args.command == "create":
-            print(create_bundle(config, args.snapshot, args.destination))
+            print(create_bundle(config, args.snapshot, args.destination, keep=args.keep, max_bytes=args.max_bytes))
         else:
             verify_bundle(config, args.destination, args.snapshot)
             print("bundle verified")

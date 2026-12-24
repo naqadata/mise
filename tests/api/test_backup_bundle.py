@@ -3,7 +3,7 @@ from pathlib import Path
 
 import pytest
 from mise_api.backup import BackupConfig, BackupError, BackupManager
-from mise_api.backup_bundle import create_bundle, verify_bundle
+from mise_api.backup_bundle import create_bundle, prune_bundles, verify_bundle
 
 
 def setup_snapshot(root: Path) -> tuple[BackupConfig, str, Path]:
@@ -71,3 +71,25 @@ def test_bundle_verification_rejects_damaged_and_extra_assets(tmp_path: Path) ->
     (bundle / "assets/extra.txt").write_text("extra")
     with pytest.raises(BackupError, match="unexpected asset"):
         verify_bundle(config, bundle, snapshot)
+
+
+def test_bundle_retention_bounds_count_and_bytes_and_preserves_unrelated_files(tmp_path: Path) -> None:
+    root = tmp_path / "bundles"
+    root.mkdir()
+    names = [f"snapshot-20261224T01010{i}000000Z-123456abcdef" for i in range(4)]
+    for name in names:
+        (root / name).mkdir()
+        (root / name / "asset.bin").write_bytes(b"x" * 4)
+    unrelated = root / "operator-note.txt"
+    unrelated.write_text("keep")
+    removed = prune_bundles(root, keep=2, max_bytes=8)
+    assert removed == list(reversed(names[:2]))
+    assert sorted(path.name for path in root.iterdir() if path.is_dir()) == names[2:]
+    assert unrelated.read_text() == "keep"
+
+
+def test_bundle_retention_rejects_oversized_new_bundle(tmp_path: Path) -> None:
+    config, snapshot, destination = setup_snapshot(tmp_path)
+    with pytest.raises(BackupError, match="exceeds the configured local storage limit"):
+        create_bundle(config, snapshot, destination, keep=2, max_bytes=1)
+    assert not list(destination.iterdir())
