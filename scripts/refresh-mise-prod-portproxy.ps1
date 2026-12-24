@@ -55,14 +55,38 @@ if ($trustedPrefix -lt 1 -or $trustedPrefix -gt 32 -or
     throw "The trusted LAN must be an IPv4 network containing the approved LAN address."
 }
 $firewallName = "Mise production LAN listener"
-function Disable-MiseListener([string] $Reason) {
-    $matches = @(netsh interface portproxy show v4tov4 | ForEach-Object {
+$previous = $null
+if (Test-Path -LiteralPath $StateFile) {
+    if ((Get-Item -LiteralPath $StateFile -Force).Attributes -band [IO.FileAttributes]::ReparsePoint) {
+        throw "Mise listener state must not be a reparse point."
+    }
+    try { $previous = Get-Content -LiteralPath $StateFile -Raw | ConvertFrom-Json -ErrorAction Stop }
+    catch { throw "Mise listener state is invalid; inspect it before refresh." }
+    if ($previous.Owner -ne "naqadata/mise" -or $previous.HostPort -ne $HostPort -or
+        $previous.GuestPort -ne $GuestPort -or $previous.LanAddress -notmatch '^\d+\.\d+\.\d+\.\d+$') {
+        throw "Mise listener state does not match this listener; no changes made."
+    }
+}
+function Get-PortProxyEntries([string] $Address) {
+    return @(netsh interface portproxy show v4tov4 | ForEach-Object {
         $fields = ($_ -split '\s+') | Where-Object { $_ }
-        if ($fields.Count -eq 4 -and $fields[0] -eq $LanAddress.ToString() -and $fields[1] -eq "$HostPort") { ,$fields }
+        if ($fields.Count -eq 4 -and $fields[0] -eq $Address -and $fields[1] -eq "$HostPort") { ,$fields }
     })
+}
+function Test-OwnedPortProxy($Entry, $State) {
+    return $State -and $State.Owner -eq "naqadata/mise" -and
+        $State.LanAddress -eq $Entry[0] -and "$($State.HostPort)" -eq $Entry[1] -and
+        "$($State.GuestPort)" -eq $Entry[3]
+}
+function Disable-MiseListener([string] $Reason) {
+    if ($previous) { $matches = @(Get-PortProxyEntries -Address $previous.LanAddress) }
+    else { $matches = @() }
     if ($matches.Count -gt 1) { throw "Multiple Mise listeners found while $Reason; inspect them manually." }
     if ($matches.Count -eq 1) {
-        netsh interface portproxy delete v4tov4 listenaddress=$LanAddress listenport=$HostPort | Out-Null
+        if (-not (Test-OwnedPortProxy -Entry $matches[0] -State $previous)) {
+            throw "An unowned portproxy entry was preserved while $Reason."
+        }
+        netsh interface portproxy delete v4tov4 listenaddress=$previous.LanAddress listenport=$HostPort | Out-Null
         if ($LASTEXITCODE -ne 0) { throw "Could not remove the stale Mise listener while $Reason." }
     }
     $ownedFirewall = Get-NetFirewallRule -DisplayName $firewallName -ErrorAction SilentlyContinue
@@ -112,21 +136,11 @@ $existing = @(
     }
 )
 if ($existing.Count -gt 1) { throw "Multiple portproxy entries match the Mise listener; no changes made." }
+if ($existing.Count -eq 1 -and -not (Test-OwnedPortProxy -Entry $existing[0] -State $previous)) {
+    throw "An existing portproxy entry is not recorded as Mise-owned; no changes made."
+}
 if ($existing.Count -eq 1 -and $existing[0][3] -ne "$GuestPort") {
     throw "The requested listener uses an unexpected guest port; no changes made."
-}
-
-$previous = $null
-if (Test-Path -LiteralPath $StateFile) {
-    if ((Get-Item -LiteralPath $StateFile -Force).Attributes -band [IO.FileAttributes]::ReparsePoint) {
-        throw "Mise listener state must not be a reparse point."
-    }
-    try { $previous = Get-Content -LiteralPath $StateFile -Raw | ConvertFrom-Json -ErrorAction Stop }
-    catch { throw "Mise listener state is invalid; inspect it before refresh." }
-    if ($previous.Owner -ne "naqadata/mise" -or $previous.HostPort -ne $HostPort -or
-        $previous.GuestPort -ne $GuestPort -or $previous.LanAddress -notmatch '^\d+\.\d+\.\d+\.\d+$') {
-        throw "Mise listener state does not match this listener; no changes made."
-    }
 }
 
 $rule = Get-NetFirewallRule -DisplayName $firewallName -ErrorAction SilentlyContinue
@@ -146,8 +160,11 @@ if ($existing.Count -eq 0 -or $existing[0][2] -ne $guest.ToString()) {
 $check = @(netsh interface portproxy show v4tov4 | Select-String "^\s*$([regex]::Escape($LanAddress))\s+$HostPort\s+$([regex]::Escape($guest.ToString()))\s+$GuestPort\s*$")
 if ($check.Count -ne 1) { throw "Portproxy rule did not verify; inspect the exact Mise listener." }
 if ($previous -and $previous.LanAddress -ne $LanAddress.ToString()) {
-    $old = @(netsh interface portproxy show v4tov4 | Select-String "^\s*$([regex]::Escape($previous.LanAddress))\s+$HostPort\s+")
+    $old = @(Get-PortProxyEntries -Address $previous.LanAddress)
     if ($old.Count -eq 1) {
+        if (-not (Test-OwnedPortProxy -Entry $old[0] -State $previous)) {
+            throw "The previous listener entry is not recorded as Mise-owned; it was preserved."
+        }
         netsh interface portproxy delete v4tov4 listenaddress=$previous.LanAddress listenport=$HostPort | Out-Null
         if ($LASTEXITCODE -ne 0) { throw "Unable to remove the previously recorded Mise listener." }
     }

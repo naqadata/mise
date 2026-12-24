@@ -48,18 +48,26 @@ def refresh(path: Path, route: list[dict[str, str]]) -> bool:
     return True
 
 
-def main() -> None:
+def apply_current_route(path: Path) -> bool:
     if os.geteuid() != 0:
         raise SystemExit("Run as root")
     route = json.loads(subprocess.check_output(["ip", "-j", "-4", "route", "get", "1.1.1.1"], text=True))
-    path = Path("/opt/mise/private.env")
-    changed = refresh(path, route)
+    return refresh(path, route)
+
+
+def main() -> None:
+    path = Path(os.environ.get("MISE_CONFIG_FILE", "/opt/mise/private.env"))
+    if sys.argv[1:] == ["--apply"]:
+        changed = apply_current_route(path)
+        print("Guest address configuration updated" if changed else "Guest address configuration is current")
+        return
+    if sys.argv[1:]:
+        raise ValueError("usage: refresh-prod-address.py [--apply]")
     subprocess.run(
         ["sh", "/opt/mise/deploy-tools/current/scripts/private-release-remote.sh", "refresh"],
         env={**os.environ, "MISE_CONFIG_FILE": str(path)},
         check=True,
     )
-    print("Guest address configuration refreshed and listener/firewall reapplied" if changed else "Guest address is current; listener/firewall reapplied")
 
 
 if __name__ == "__main__":

@@ -37,6 +37,9 @@ jobs:
       - name: Run API and contract tests
         run: just test
 
+      - name: Verify guest listener ownership and cleanup
+        run: pwsh -NoLogo -NoProfile -File tests/test-portproxy-collision.ps1 -ScriptSource scripts/refresh-mise-prod-portproxy.ps1
+
       - name: Build relay Worker
         run: mise exec -- pnpm --filter @mise/relay build
 

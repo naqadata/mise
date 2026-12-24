@@ -6,6 +6,7 @@ import os
 import shutil
 import socket
 import subprocess
+import sys
 import threading
 from pathlib import Path
 
@@ -147,11 +148,23 @@ def test_refresh_reapplies_listener_with_runtime_image_under_deployment_lock(tmp
     fake_commands(tmp_path)
     release(tmp_path, sha, 3)
     (tmp_path / "scripts").mkdir()
-    for filename in ("private-deploy.sh", "private-firewall.sh", "check-private-config.py"):
+    for filename in ("private-deploy.sh", "private-firewall.sh", "check-private-config.py", "refresh-prod-address.py"):
         shutil.copy(ROOT / "scripts" / filename, tmp_path / "scripts" / filename)
     shutil.copy(ROOT / "compose.private.yaml", tmp_path / "compose.private.yaml")
     shutil.copy(ROOT / "compose.importer.yaml", tmp_path / "compose.importer.yaml")
     (tmp_path / "scripts/private-firewall.sh").write_text("exit 0\n", encoding="utf-8")
+    python = tmp_path / "bin/python3"
+    python.write_text(
+        "#!/bin/sh\n"
+        'case "$1" in\n'
+        '  */refresh-prod-address.py)\n'
+        '    test -d "$MISE_DEPLOY_ROOT/deploy.lock" || exit 40\n'
+        '    printf "locked\\n" > "$MISE_DEPLOY_ROOT/refresh-lock-check"\n'
+        '    exit 0;;\n'
+        f'esac\nexec "{sys.executable}" "$@"\n',
+        encoding="utf-8",
+    )
+    python.chmod(0o755)
     (tmp_path / "current").symlink_to(f"releases/{sha}")
     (tmp_path / "deployment-state").write_text(
         f"current={sha}\nprevious=\ncurrent_image=mise:{sha}\nprevious_image=\ncurrent_schema=3\nprevious_schema=\n"
@@ -176,6 +189,7 @@ def test_refresh_reapplies_listener_with_runtime_image_under_deployment_lock(tmp
     assert "docker build" not in calls
     assert " up -d --no-build" in calls
     assert not (tmp_path / "deploy.lock").exists()
+    assert (tmp_path / "refresh-lock-check").read_text() == "locked\n"
 
 
 def test_refresh_respects_an_active_deployment_lock(tmp_path: Path) -> None:

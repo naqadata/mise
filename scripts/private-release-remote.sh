@@ -151,6 +151,7 @@ if [ "$action" = refresh ]; then
   printf '%s' "$image" | grep -Eq '^mise:[0-9a-f]{40,64}$' || {
     echo 'Running API image is not an immutable Mise revision; refusing refresh' >&2; exit 1;
   }
+  MISE_CONFIG_FILE="$CONFIG_FILE" python3 "$OPS_ROOT/scripts/refresh-prod-address.py" --apply
   release=$(basename "$(readlink "$DEPLOY_ROOT/current")")
   run_operator "$DEPLOY_ROOT/current" update "$image"
   health_check "$release" || { echo 'listener refresh health check failed' >&2; exit 1; }

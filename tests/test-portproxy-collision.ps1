@@ -3,17 +3,23 @@ param([Parameter(Mandatory)] [string] $ScriptSource)
 # This isolated test shadows every host command used before collision handling.
 # It never changes a real firewall or portproxy rule.
 function Get-NetIPAddress {
-    param([string] $InterfaceAlias)
+    param([string] $AddressFamily, [string] $InterfaceAlias, [string] $ErrorAction)
     if ($InterfaceAlias -eq "Ethernet") { [pscustomobject]@{ IPAddress = [ipaddress]"10.0.1.118" } }
     else { [pscustomobject]@{ IPAddress = [ipaddress]"172.25.224.1"; PrefixLength = 20 } }
 }
-function Get-VM { [pscustomobject]@{ State = "Running" } }
+function Get-VM { param([string] $Name, [string] $ErrorAction); [pscustomobject]@{ State = "Running" } }
 function Get-VMNetworkAdapter {
+    param([string] $VMName, [string] $ErrorAction)
     $address = if ($env:MISE_TEST_INVALID_GUEST -eq "1") { "10.0.1.218" } else { "172.25.234.54" }
     [pscustomobject]@{ Count = 1; SwitchName = "Default Switch"; IPAddresses = @($address) }
 }
-function Get-NetFirewallRule { $null }
-function New-NetFirewallRule { $global:mutated = $true }
+function Get-NetFirewallRule { param([string] $DisplayName, [string] $ErrorAction); $null }
+function New-NetFirewallRule {
+    param([string] $DisplayName, [string] $Direction, [string] $Action, [bool] $Enabled,
+        [string] $Protocol, [ipaddress] $LocalAddress, [int] $LocalPort, [string] $RemoteAddress,
+        [string] $InterfaceAlias, [string] $Profile)
+    $global:mutated = $true
+}
 $global:target = "10.0.1.118 8080 192.168.1.2 8080"
 $global:unrelated = "0.0.0.0 8765 169.254.83.107 8765"
 function netsh {
@@ -31,6 +37,8 @@ function netsh {
 }
 $global:mutated = $false
 $state = Join-Path $env:TEMP "mise-portproxy-regression-$PID.json"
+[ordered]@{ Owner = "naqadata/mise"; LanAddress = "10.0.1.118"; HostPort = 8080; GuestPort = 8080 } |
+    ConvertTo-Json -Compress | Set-Content -LiteralPath $state -Encoding ascii
 try {
     & ([scriptblock]::Create($ScriptSource)) -LanAddress 10.0.1.118 -LanInterface Ethernet `
         -TrustedLan 10.0.1.0/24 -StateFile $state
@@ -45,6 +53,8 @@ if ($global:unrelated -ne "0.0.0.0 8765 169.254.83.107 8765") { throw "Unrelated
 Write-Output "Stale exact Mise listener was replaced with the current subnet address"
 
 $global:target = "10.0.1.118 8080 192.168.1.2 8080"
+[ordered]@{ Owner = "naqadata/mise"; LanAddress = "10.0.1.118"; HostPort = 8080; GuestPort = 8080 } |
+    ConvertTo-Json -Compress | Set-Content -LiteralPath $state -Encoding ascii
 $env:MISE_TEST_INVALID_GUEST = "1"
 try {
     try {
@@ -60,3 +70,34 @@ try {
 if ($global:target) { throw "Out-of-subnet guest left a stale Mise portproxy active" }
 if ($global:unrelated -ne "0.0.0.0 8765 169.254.83.107 8765") { throw "Invalid guest cleanup changed an unrelated portproxy" }
 Write-Output "Out-of-subnet guest removed only the stale Mise listener"
+
+$global:target = "10.0.1.118 8080 192.168.1.2 8081"
+[ordered]@{ Owner = "naqadata/mise"; LanAddress = "10.0.1.118"; HostPort = 8080; GuestPort = 8080 } |
+    ConvertTo-Json -Compress | Set-Content -LiteralPath $state -Encoding ascii
+$global:mutated = $false
+$env:MISE_TEST_INVALID_GUEST = "1"
+try {
+    & ([scriptblock]::Create($ScriptSource)) -LanAddress 10.0.1.118 -LanInterface Ethernet `
+        -TrustedLan 10.0.1.0/24 -StateFile $state
+} catch {
+    if ($_.Exception.Message -notlike "*unowned portproxy entry was preserved*") { throw }
+} finally {
+    Remove-Item Env:MISE_TEST_INVALID_GUEST -ErrorAction SilentlyContinue
+}
+if ($global:target -ne "10.0.1.118 8080 192.168.1.2 8081") { throw "Unowned portproxy was deleted" }
+if ($global:mutated) { throw "Refresh mutated firewall or proxy state without ownership evidence" }
+Write-Output "Unowned stale portproxy was preserved during invalid guest cleanup"
+
+$global:target = "10.0.1.118 8080 192.168.1.2 8080"
+Remove-Item -LiteralPath $state -Force
+$global:mutated = $false
+try {
+    & ([scriptblock]::Create($ScriptSource)) -LanAddress 10.0.1.118 -LanInterface Ethernet `
+        -TrustedLan 10.0.1.0/24 -StateFile $state
+    throw "Expected unowned portproxy collision"
+} catch {
+    if ($_.Exception.Message -notlike "*not recorded as Mise-owned*") { throw }
+}
+if ($global:target -ne "10.0.1.118 8080 192.168.1.2 8080") { throw "Unowned portproxy collision was replaced" }
+if ($global:mutated) { throw "Refresh mutated firewall or proxy state after an unowned collision" }
+Write-Output "Unowned portproxy collision was preserved"
