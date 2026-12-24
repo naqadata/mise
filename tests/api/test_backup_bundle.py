@@ -134,6 +134,28 @@ def test_preflight_does_not_delete_last_copy_to_make_room(tmp_path: Path) -> Non
     assert (bundle / "asset.bin").read_bytes() == b"x" * 8
 
 
+def test_successive_backups_prune_transferred_bundles_before_staging(tmp_path: Path) -> None:
+    config, first_id, destination = setup_snapshot(tmp_path)
+    first = create_bundle(config, first_id, destination, keep=2)
+    set_bundle_state(destination, first_id, "transferred")
+
+    second_id = BackupManager(config).create().name
+    second = create_bundle(config, second_id, destination, keep=2)
+    set_bundle_state(destination, second_id, "transferred")
+
+    third_id = BackupManager(config).create().name
+    third = create_bundle(config, third_id, destination, keep=2)
+    set_bundle_state(destination, third_id, "transferred")
+
+    assert not first.exists()
+    assert second.is_dir()
+    assert third.is_dir()
+    assert (destination / ".bundle-state" / f"{third_id}.state").read_text().strip() == "transferred"
+    verify_bundle(config, third, third_id)
+    assert sorted(path.name for path in destination.iterdir()
+                  if path.is_dir() and path.name.startswith("snapshot-")) == [second_id, third_id]
+
+
 def test_bundle_retention_rejects_oversized_new_bundle(tmp_path: Path) -> None:
     config, snapshot, destination = setup_snapshot(tmp_path)
     with pytest.raises(BackupError, match="exceeds the configured local storage limit"):

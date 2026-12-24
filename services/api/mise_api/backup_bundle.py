@@ -184,7 +184,13 @@ def preflight_capacity(root: Path, *, estimated_bytes: int, keep: int, max_bytes
         free_bytes = shutil.disk_usage(root).free
     if estimated_bytes + reserve_bytes > free_bytes:
         raise BackupError("insufficient free disk capacity for the estimated bundle")
-    prune_bundles(root, keep=keep, max_bytes=max_bytes)
+    current = [path for path in root.iterdir() if SNAPSHOT_PATTERN.fullmatch(path.name)
+               and path.is_dir() and not path.is_symlink()]
+    if keep == 1 and current:
+        raise BackupError("retention limit is occupied by pending or protected recovery bundles")
+    remaining_bytes = max_bytes - estimated_bytes
+    if remaining_bytes > 0:
+        prune_bundles(root, keep=max(1, keep - 1), max_bytes=remaining_bytes)
     current = [path for path in root.iterdir() if SNAPSHOT_PATTERN.fullmatch(path.name)
                and path.is_dir() and not path.is_symlink()]
     if len(current) + 1 > keep or sum(_tree_size(path) for path in current) + estimated_bytes > max_bytes:

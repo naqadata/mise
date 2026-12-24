@@ -35,16 +35,21 @@ PYTHONPATH="$root/services/api" python3 -m mise_api.backup_bundle create "$snaps
 bundle_state() { PYTHONPATH="$root/services/api" python3 -m mise_api.backup_bundle set-state "$snapshot" "$MISE_BACKUP_STAGE" "$1"; }
 bundle_state active
 completed=0
+marker=
 finish_transfer() {
   result=$?
+  trap - EXIT HUP INT TERM
+  if [ -n "$marker" ]; then rm -f "$marker" || true; fi
   if [ "$completed" -eq 0 ]; then bundle_state pending || true; fi
   exit "$result"
 }
-trap finish_transfer EXIT HUP INT TERM
+trap finish_transfer EXIT
+trap 'exit 129' HUP
+trap 'exit 130' INT
+trap 'exit 143' TERM
 ssh_command="ssh -i $MISE_BACKUP_SSH_KEY -o IdentitiesOnly=yes -o BatchMode=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile=$MISE_BACKUP_KNOWN_HOSTS -o ConnectTimeout=15"
 rsync -r -e "$ssh_command" "$MISE_BACKUP_STAGE/$snapshot/" "$MISE_BACKUP_TARGET:$snapshot/"
 marker=$(mktemp "${TMPDIR:-/tmp}/mise-backup-ready.XXXXXXXX")
-trap 'rm -f "$marker"' EXIT HUP INT TERM
 printf '%s\n' "$snapshot" > "$marker"
 rsync -e "$ssh_command" "$marker" "$MISE_BACKUP_TARGET:$snapshot/READY"
 bundle_state transferred
