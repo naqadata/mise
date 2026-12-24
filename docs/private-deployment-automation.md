@@ -78,13 +78,19 @@ the `/opt/mise/current` link and deployment state file.
 
 ## GitHub Actions deployment
 
-The `CI / deploy production` job runs after `quality` passes for a push to
-`main`. It checks out `github.sha`, verifies that SHA is still the current
-`main` tip, and passes the same immutable SHA to the MISE-49 deployment client.
-Pull requests, failed quality jobs, non-main dispatches, stale queued revisions
-and deployments when the feature switch is off cannot reach the guest. Main
-workflow runs and production deploy jobs are serialized without cancelling an
-active deployment. The guest deployment lock also protects Dax's manual deploy,
+`.github/workflows/ci.yaml` runs quality and guest-listener regression checks
+for pull requests and pushes to `main`. `.github/workflows/deploy.yaml` starts
+after a completed CI run on `main`; it verifies the exact triggering run with
+GitHub's API and deploys that run's `head_sha`. It rejects failed runs, pull
+request or fork runs, stale revisions and revisions without a successful
+trusted main CI run. The current `main` tip must still equal the tested SHA
+before credentials are prepared.
+
+Manual dispatch is available from the Deploy workflow on `main`. Supply a full
+commit SHA; Deploy verifies an existing successful trusted push CI run for
+that exact SHA and confirms it remains the current `main` tip. It does not
+rerun CI. Automatic and manual deployment runs share one non-cancelling
+concurrency group. The guest deployment lock also protects Dax's manual deploy,
 rollback and address-refresh operations.
 
 Automation stays disabled until the MISE-47 recovery acceptance is complete.
