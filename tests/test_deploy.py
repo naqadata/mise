@@ -15,7 +15,10 @@ REMOTE_RUNNER = ROOT / "scripts/private-release-remote.sh"
 
 
 class HealthHandler(http.server.BaseHTTPRequestHandler):
+    requests = 0
+
     def do_GET(self) -> None:
+        type(self).requests += 1
         body = json.dumps({"status": "ok", "service": "mise-api"}).encode()
         self.send_response(200)
         self.send_header("Content-Length", str(len(body)))
@@ -60,7 +63,12 @@ def fake_commands(root: Path, *, fail_build: bool = False, fail_update: bool = F
         + ("[ \"$1\" != build ] || exit 31\n" if fail_build else "")
         + ("case \"$*\" in *'up -d --no-build'*) exit 32;; esac\n" if fail_update else "")
         + "case \"$*\" in *'up -d --no-build'*) printf '%s' \"$MISE_IMAGE\" > \"$MISE_TEST_LOG.image\";; esac\n"
-        + "if [ \"$1\" = inspect ] && [ \"$2\" = --format ]; then if [ -f \"$MISE_TEST_LOG.image\" ]; then cat \"$MISE_TEST_LOG.image\"; else printf 'mise:review-synthetic\\n'; fi; exit 0; fi\n"
+        + "if [ \"$1\" = inspect ] && [ \"$2\" = --format ]; then\n"
+        + "  case \"$3\" in\n"
+        + "    '{{.Config.Image}}') if [ -f \"$MISE_TEST_LOG.image\" ]; then cat \"$MISE_TEST_LOG.image\"; else printf 'mise:review-synthetic\\n'; fi;;\n"
+        + "    '{{index .Config.Labels \"org.opencontainers.image.revision\"}}') image=$(cat \"$MISE_TEST_LOG.image\" 2>/dev/null || printf 'mise:review-synthetic'); printf '%s\\n' \"${image#mise:}\";;\n"
+        + "  esac\n"
+        + "  exit 0\nfi\n"
         + "if [ \"$1\" = run ]; then printf '3\\n'; exit 0; fi\n"
         + "case \"$*\" in *'exec -T importer python -m mise_api.importer status'*) "
         "printf '%s\\n' '{\"state\":{\"state\":\"ok\"}}';; esac\n"
@@ -139,6 +147,91 @@ def test_first_managed_deploy_builds_snapshots_checks_health_and_records_release
     assert f"-f {tmp_path / 'releases' / sha}/compose.private.yaml" in calls
     assert "docker compose" in calls and " up -d --no-build" in calls
     assert "exec -T importer python -m mise_api.importer status" in calls
+
+
+def test_deploying_current_sha_again_is_a_healthy_noop_and_keeps_distinct_rollback(tmp_path: Path) -> None:
+    first, second = "a" * 40, "b" * 40
+    port = _free_port()
+    conf = config(tmp_path, port)
+    fake_commands(tmp_path)
+    release(tmp_path, first, 3)
+    release(tmp_path, second, 3)
+    (tmp_path / "scripts").mkdir()
+    for filename in ("private-deploy.sh", "private-firewall.sh", "check-private-config.py"):
+        shutil.copy(ROOT / "scripts" / filename, tmp_path / "scripts" / filename)
+    shutil.copy(ROOT / "compose.private.yaml", tmp_path / "compose.private.yaml")
+    shutil.copy(ROOT / "compose.importer.yaml", tmp_path / "compose.importer.yaml")
+    (tmp_path / "scripts/private-firewall.sh").write_text("exit 0\n", encoding="utf-8")
+    server = http.server.HTTPServer(("127.0.0.1", port), HealthHandler)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    log = tmp_path / "commands.log"
+    test_env = env(tmp_path, conf, log)
+    test_env["MISE_HEALTH_ATTEMPTS"] = "1"
+    HealthHandler.requests = 0
+    try:
+        first_result = subprocess.run(["sh", str(REMOTE_RUNNER), "deploy", first], env=test_env,
+                                      text=True, capture_output=True, check=False)
+        second_result = subprocess.run(["sh", str(REMOTE_RUNNER), "deploy", second], env=test_env,
+                                       text=True, capture_output=True, check=False)
+        before_repeat = log.read_text()
+        repeated_result = subprocess.run(["sh", str(REMOTE_RUNNER), "deploy", second], env=test_env,
+                                         text=True, capture_output=True, check=False)
+    finally:
+        server.shutdown()
+        thread.join(timeout=2)
+
+    assert first_result.returncode == 0, first_result.stderr
+    assert second_result.returncode == 0, second_result.stderr
+    assert repeated_result.returncode == 0, repeated_result.stderr
+    assert "deployment=no-op" in repeated_result.stdout
+    assert f"previous_revision={first}" in repeated_result.stdout
+    state = (tmp_path / "deployment-state").read_text()
+    assert state.startswith(f"current={second}\nprevious={first}\n")
+    assert (tmp_path / "current").resolve() == tmp_path / "releases" / second
+    after_repeat = log.read_text()
+    repeated_calls = after_repeat[len(before_repeat):]
+    assert "docker build" not in repeated_calls
+    assert "run --rm --no-deps api python -m mise_api.backup create" not in repeated_calls
+    assert " up -d --no-build" not in repeated_calls
+    assert "org.opencontainers.image.revision" in repeated_calls
+    assert "exec -T importer python -m mise_api.importer status" in repeated_calls
+    assert HealthHandler.requests == 3
+
+
+def test_redeploy_current_sha_refuses_noop_when_health_fails(tmp_path: Path) -> None:
+    first, current = "a" * 40, "b" * 40
+    port = _free_port()
+    conf = config(tmp_path, port)
+    fake_commands(tmp_path)
+    release(tmp_path, first, 3)
+    release(tmp_path, current, 3)
+    (tmp_path / "deployment-state").write_text(
+        f"current={current}\nprevious={first}\ncurrent_image=mise:{current}\n"
+        f"previous_image=mise:{first}\ncurrent_schema=3\nprevious_schema=3\n",
+        encoding="utf-8",
+    )
+    (tmp_path / "current").symlink_to(f"releases/{current}")
+    (tmp_path / "commands.log.image").write_text(f"mise:{current}\n", encoding="utf-8")
+    server = http.server.HTTPServer(("127.0.0.1", port), FailedHealthHandler)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    log = tmp_path / "commands.log"
+    test_env = env(tmp_path, conf, log)
+    test_env["MISE_HEALTH_ATTEMPTS"] = "1"
+    try:
+        result = subprocess.run(["sh", str(REMOTE_RUNNER), "deploy", current], env=test_env,
+                                text=True, capture_output=True, check=False)
+    finally:
+        server.shutdown()
+        thread.join(timeout=2)
+
+    assert result.returncode != 0
+    assert "continuing with guarded deployment" in result.stderr
+    assert (tmp_path / "deployment-state").read_text().startswith(f"current={current}\nprevious={first}\n")
+    assert "deployment=no-op" not in result.stdout
+    assert "docker build" in log.read_text()
+    assert " up -d --no-build" in log.read_text()
 
 
 def test_refresh_reapplies_listener_with_runtime_image_under_deployment_lock(tmp_path: Path) -> None:
@@ -339,6 +432,45 @@ def test_deployment_lock_rejects_a_second_remote_operation(tmp_path: Path) -> No
     assert result.returncode != 0
     assert "Another Mise deployment is in progress" in result.stderr
     assert not (tmp_path / "deployment-state").exists()
+
+
+def test_deployment_state_is_read_after_acquiring_guest_lock(tmp_path: Path) -> None:
+    current, candidate = "a" * 40, "b" * 40
+    conf = config(tmp_path, _free_port())
+    fake_commands(tmp_path, fail_build=True)
+    release(tmp_path, current, 3)
+    release(tmp_path, candidate, 3)
+    state = tmp_path / "deployment-state"
+    state.write_text(
+        f"current={current}\nprevious=\ncurrent_image=mise:{current}\nprevious_image=\n"
+        "current_schema=3\nprevious_schema=\n",
+        encoding="utf-8",
+    )
+    sed = tmp_path / "bin/sed"
+    sed.write_text(
+        "#!/bin/sh\n"
+        f"case \"$*\" in *'{state}')\n"
+        "  if [ -d \"$MISE_DEPLOY_ROOT/deploy.lock\" ]; then\n"
+        "    printf 'locked\\n' >> \"$MISE_TEST_LOG.state-read\"\n"
+        "  else\n"
+        "    printf 'unlocked\\n' >> \"$MISE_TEST_LOG.state-read\"\n"
+        "    exit 45\n"
+        "  fi;;\n"
+        "esac\n"
+        "exec /usr/bin/sed \"$@\"\n",
+        encoding="utf-8",
+    )
+    sed.chmod(0o755)
+    result = subprocess.run(
+        ["sh", str(REMOTE_RUNNER), "deploy", candidate],
+        env=env(tmp_path, conf, tmp_path / "commands.log"),
+        text=True,
+        capture_output=True,
+        check=False,
+    )
+    assert result.returncode != 0
+    assert (tmp_path / "commands.log.state-read").read_text().splitlines() == ["locked"] * 6
+    assert "docker build" in (tmp_path / "commands.log").read_text()
 
 
 def _free_port() -> int:
