@@ -54,24 +54,12 @@ def main() -> None:
     route = json.loads(subprocess.check_output(["ip", "-j", "-4", "route", "get", "1.1.1.1"], text=True))
     path = Path("/opt/mise/private.env")
     changed = refresh(path, route)
-    if changed:
-        compose_dir = subprocess.check_output(
-            [
-                "docker",
-                "inspect",
-                "--format",
-                '{{index .Config.Labels "com.docker.compose.project.working_dir"}}',
-                "mise-prod-api-1",
-            ],
-            text=True,
-        ).strip()
-        release = Path(compose_dir)
-        if release.parent != Path("/opt/mise/releases") or release.is_symlink() or not release.is_dir():
-            raise ValueError("Running Mise container does not identify a verified release directory")
-        subprocess.run(["sh", str(release / "scripts/private-deploy.sh"), "update"], check=True)
-        print("Guest address configuration refreshed; firewall and listener must be reapplied before publication")
-    else:
-        print("Guest address configuration is current")
+    subprocess.run(
+        ["sh", "/opt/mise/deploy-tools/current/scripts/private-release-remote.sh", "refresh"],
+        env={**os.environ, "MISE_CONFIG_FILE": str(path)},
+        check=True,
+    )
+    print("Guest address configuration refreshed and listener/firewall reapplied" if changed else "Guest address is current; listener/firewall reapplied")
 
 
 if __name__ == "__main__":

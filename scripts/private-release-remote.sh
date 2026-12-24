@@ -8,7 +8,7 @@ STATE="$DEPLOY_ROOT/deployment-state"
 OPS_ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd -P)
 REVISION=${2:-}
 case "${1:-}" in
-  deploy|rollback) ;;
+  deploy|rollback|refresh) ;;
   status) action=status ;;
   *) echo 'usage: private-release-remote.sh deploy SHA|status|rollback' >&2; exit 2 ;;
 esac
@@ -141,6 +141,21 @@ if [ "$action" != status ]; then
     exit 1
   fi
   trap 'rmdir "$DEPLOY_ROOT/deploy.lock" 2>/dev/null || true' EXIT
+fi
+
+if [ "$action" = refresh ]; then
+  [ -L "$DEPLOY_ROOT/current" ] && [ -d "$DEPLOY_ROOT/current" ] || {
+    echo 'No managed release is installed; cannot safely refresh listener' >&2; exit 1;
+  }
+  image=$(docker inspect --format '{{.Config.Image}}' "${MISE_PROJECT_NAME}-api-1")
+  printf '%s' "$image" | grep -Eq '^mise:[0-9a-f]{40,64}$' || {
+    echo 'Running API image is not an immutable Mise revision; refusing refresh' >&2; exit 1;
+  }
+  release=$(basename "$(readlink "$DEPLOY_ROOT/current")")
+  run_operator "$DEPLOY_ROOT/current" update "$image"
+  health_check "$release" || { echo 'listener refresh health check failed' >&2; exit 1; }
+  printf 'refreshed_revision=%s\nimage=%s\n' "$release" "$image"
+  exit 0
 fi
 
 if [ "$action" = status ]; then

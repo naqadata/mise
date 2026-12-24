@@ -28,6 +28,7 @@ RELEASE_PATHS = (
     "contracts/submission-v1.schema.json",
     "compose.private.yaml",
     "compose.importer.yaml",
+    "deploy/mise-address-refresh.service",
 )
 
 
@@ -131,6 +132,7 @@ def deploy(host: str, explicit: str | None) -> None:
                     "scripts/private-release-remote.sh",
                     "scripts/private-deploy.sh",
                     "scripts/private-firewall.sh",
+                    "scripts/refresh-prod-address.py",
                     "scripts/check-private-config.py",
                 ],
                 stdout=output,
