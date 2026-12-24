@@ -328,3 +328,218 @@ def test_pagination_progresses_when_ack_mutation_shrinks_page(store):
     assert relay.items == [blocked]
     assert relay.offsets == [0, 1, 1]
     assert importer.status(store)['state']['state'] == 'attention'
+
+
+def worker_request(operation='relay.health', arguments=None, identity=None):
+    arguments = {'component': 'worker'} if arguments is None else arguments
+    identity = str(uuid4()) if identity is None else identity
+    fingerprint = hashlib.sha256(rfc8785.dumps({'operation': operation, 'arguments': arguments})).hexdigest()
+    created = int(importer.time.time())
+    return {'id': identity, 'operation': operation, 'arguments': arguments, 'fingerprint': fingerprint,
+            'created': created, 'expiresAt': created + 180}
+
+
+def test_worker_request_dispatch_is_allowlisted_and_uses_correlated_id():
+    request = worker_request()
+
+    class WorkerRelay:
+        def __init__(self):
+            self.items = [request]
+            self.acks = []
+
+        def poll_requests(self):
+            return self.items
+
+        def complete_request(self, identity, fingerprint, result):
+            self.acks.append((identity, fingerprint, result))
+
+    relay = WorkerRelay()
+    assert importer.sync_requests_once(relay) == (1, False, False)
+    assert relay.acks == [(request['id'], request['fingerprint'],
+                           {'ok': True, 'result': {'component': 'worker', 'status': 'available'}})]
+    unsupported = worker_request('recipe.get', {'recipeId': 'synthetic-only'})
+    relay.items = [unsupported]
+    assert importer.sync_requests_once(relay) == (1, False, False)
+    assert relay.acks[-1] == (unsupported['id'], unsupported['fingerprint'],
+                               {'ok': False, 'error': 'unsupported_operation'})
+
+
+def test_worker_request_rejects_digest_mismatch_and_expiry():
+    request = worker_request()
+    request['arguments'] = {'component': 'relay'}
+    with pytest.raises(importer.PermanentError):
+        importer.process_worker_request(request)
+    expired = worker_request()
+    expired['created'] = 1
+    expired['expiresAt'] = 2
+    with pytest.raises(importer.PermanentError, match='expired'):
+        importer.process_worker_request(expired)
+
+
+def test_worker_completion_retry_leaves_request_pending_until_ack():
+    request = worker_request()
+
+    class WorkerRelay:
+        def __init__(self):
+            self.failed = True
+            self.acks = []
+
+        def poll_requests(self):
+            return [request]
+
+        def complete_request(self, identity, fingerprint, result):
+            if self.failed:
+                raise importer.TransientError('synthetic failure')
+            self.acks.append((identity, fingerprint, result))
+
+    relay = WorkerRelay()
+    assert importer.sync_requests_once(relay) == (0, False, True)
+    relay.failed = False
+    assert importer.sync_requests_once(relay) == (1, False, False)
+    assert len(relay.acks) == 1
+
+
+def test_worker_batch_skips_malformed_head_and_processes_burst():
+    requests = [worker_request() for _ in range(importer.MAX_WORKER_ITEMS)]
+    malformed = dict(requests[0]); malformed['fingerprint'] = 'bad'
+    requests[0] = malformed
+
+    class WorkerRelay:
+        def __init__(self):
+            self.acks = []
+
+        def poll_requests(self):
+            return requests
+
+        def complete_request(self, identity, fingerprint, result):
+            self.acks.append(identity)
+
+    relay = WorkerRelay()
+    assert importer.sync_requests_once(relay) == (importer.MAX_WORKER_ITEMS - 1, True, False)
+    assert relay.acks == [request['id'] for request in requests[1:]]
+
+
+def test_worker_requests_run_even_when_recipe_sync_has_recoverable_failure(store):
+    request = worker_request()
+
+    class WorkerRelay:
+        def __init__(self):
+            self.completed = []
+
+        def poll_requests(self):
+            return [request]
+
+        def complete_request(self, identity, fingerprint, result):
+            self.completed.append(identity)
+
+        def poll(self, offset=0):
+            raise importer.TransientError('synthetic submission outage')
+
+    relay = WorkerRelay()
+    assert importer.sync_channels_once(store, relay) == (1, False, True)
+    assert relay.completed == [request['id']]
+
+
+def test_worker_completion_authorization_failure_is_fail_closed():
+    request = worker_request()
+
+    class WorkerRelay:
+        def poll_requests(self):
+            return [request]
+
+        def complete_request(self, identity, fingerprint, result):
+            raise importer.AuthError('synthetic authorization failure')
+
+    with pytest.raises(importer.AuthError):
+        importer.sync_requests_once(WorkerRelay())
+
+
+def test_channel_authentication_failures_stop_remaining_channel_work(store):
+    class WorkerPollAuthFailure:
+        def __init__(self):
+            self.recipe_poll_called = False
+
+        def poll_requests(self):
+            raise importer.AuthError('synthetic worker authorization failure')
+
+        def poll(self, offset=0):
+            self.recipe_poll_called = True
+            return []
+
+    relay = WorkerPollAuthFailure()
+    with pytest.raises(importer.AuthError):
+        importer.sync_channels_once(store, relay)
+    assert not relay.recipe_poll_called
+
+    request = worker_request()
+
+    class RecipePollAuthFailure:
+        def __init__(self):
+            self.worker_completed = []
+
+        def poll_requests(self):
+            return [request]
+
+        def complete_request(self, identity, fingerprint, result):
+            self.worker_completed.append(identity)
+
+        def poll(self, offset=0):
+            raise importer.AuthError('synthetic recipe authorization failure')
+
+    relay = RecipePollAuthFailure()
+    with pytest.raises(importer.AuthError):
+        importer.sync_channels_once(store, relay)
+    assert relay.worker_completed == [request['id']]
+
+
+@pytest.mark.parametrize('recipe_outcome', ['review', 'rejected', 'conflict'])
+def test_combined_cycle_preserves_recipe_attention_and_last_success(store, recipe_outcome):
+    class CombinedRelay(FakeRelay):
+        def __init__(self, submissions, requests):
+            super().__init__(submissions)
+            self.requests = requests
+
+        def poll_requests(self):
+            return self.requests
+
+        def complete_request(self, identity, fingerprint, result):
+            return None
+
+    baseline = CombinedRelay([item()], [worker_request()])
+    _, attention, recoverable = importer.sync_channels_once(store, baseline)
+    importer.persist_cycle_status(store, attention, recoverable)
+    assert importer.status(store)['state']['state'] == 'ok'
+    last_success = importer.status(store)['state']['last_success']
+    assert last_success is not None
+
+    if recipe_outcome == 'review':
+        submissions = [item(), item()]
+    elif recipe_outcome == 'rejected':
+        invalid = item()
+        invalid['envelope']['payload']['schemaVersion'] = 999
+        invalid['digest'] = hashlib.sha256(rfc8785.dumps(invalid['envelope']['payload'])).hexdigest()
+        submissions = [invalid]
+    else:
+        class ConflictingRelay(CombinedRelay):
+            def ack(self, identity, digest, outcome):
+                raise importer.PermanentError('synthetic acknowledgement conflict')
+        submissions = [item()]
+
+    relay_type = ConflictingRelay if recipe_outcome == 'conflict' else CombinedRelay
+    relay = relay_type(submissions, [worker_request()])
+    _, attention, recoverable = importer.sync_channels_once(store, relay)
+    assert attention is True
+    assert recoverable is False
+    importer.persist_cycle_status(store, attention, recoverable)
+    persisted = importer.status(store)['state']
+    assert persisted['state'] == 'attention'
+    assert persisted['last_success'] == last_success
+
+
+def test_worker_request_rejects_unbounded_ttl_and_malformed_operation_arguments():
+    too_long = worker_request()
+    too_long['expiresAt'] += 181
+    with pytest.raises(importer.PermanentError):
+        importer.process_worker_request(too_long)
+    malformed = worker_request(arguments={'component': ['worker']})
+    assert importer.process_worker_request(malformed)[2] == {'ok': False, 'error': 'unsupported_operation'}
