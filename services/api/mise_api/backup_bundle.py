@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import fcntl
 import hashlib
 import json
 import os
@@ -15,6 +16,8 @@ from pathlib import Path
 from mise_api.backup import BackupConfig, BackupError, BackupManager, operation_lock
 
 SNAPSHOT_PATTERN = re.compile(r"snapshot-[0-9]{8}T[0-9]{12}Z-[0-9a-f]{12}\Z")
+STATE_DIR = ".bundle-state"
+DEFAULT_RESERVE_BYTES = 128 * 1024**2
 
 
 def _copy_asset(source: Path, relative: str, destination: Path, size: int, digest: str) -> None:
@@ -93,8 +96,51 @@ def _tree_size(root: Path) -> int:
     return total
 
 
+def _state_path(root: Path, snapshot_id: str) -> Path:
+    return root / STATE_DIR / f"{snapshot_id}.state"
+
+
+def _set_bundle_state_unlocked(root: Path, snapshot_id: str, state: str) -> None:
+    if not SNAPSHOT_PATTERN.fullmatch(snapshot_id) or state not in {"pending", "active", "transferred"}:
+        raise BackupError("invalid bundle state")
+    state_dir = root / STATE_DIR
+    state_dir.mkdir(mode=0o700, exist_ok=True)
+    if state_dir.is_symlink() or not state_dir.is_dir():
+        raise BackupError("bundle state directory is unsafe")
+    target = _state_path(root, snapshot_id)
+    temporary = state_dir / f".{snapshot_id}.{os.getpid()}.tmp"
+    descriptor = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+    with os.fdopen(descriptor, "w") as output:
+        output.write(state + "\n")
+        output.flush()
+        os.fsync(output.fileno())
+    os.replace(temporary, target)
+
+
+def set_bundle_state(root: Path, snapshot_id: str, state: str) -> None:
+    if root.is_symlink() or not root.is_dir():
+        raise BackupError("bundle state root must be a regular directory")
+    descriptor = os.open(root / ".bundle-retention.lock", os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
+    try:
+        fcntl.flock(descriptor, fcntl.LOCK_EX)
+        _set_bundle_state_unlocked(root, snapshot_id, state)
+    finally:
+        fcntl.flock(descriptor, fcntl.LOCK_UN)
+        os.close(descriptor)
+
+
+def _bundle_state(root: Path, snapshot_id: str) -> str:
+    state = _state_path(root, snapshot_id)
+    if state.is_symlink():
+        raise BackupError("bundle state is unsafe")
+    if not state.is_file():
+        return "unknown"
+    value = state.read_text().strip()
+    return value if value in {"pending", "active", "transferred"} else "unknown"
+
+
 def prune_bundles(root: Path, *, keep: int, max_bytes: int) -> list[str]:
-    """Keep newest complete bundles within count and byte limits."""
+    """Prune only older transferred bundles; keep the last recoverable copy."""
     if keep < 1 or max_bytes < 1:
         raise BackupError("bundle retention limits must be positive")
     if root.is_symlink() or not root.is_dir():
@@ -104,15 +150,16 @@ def prune_bundles(root: Path, *, keep: int, max_bytes: int) -> list[str]:
         key=lambda path: path.name,
         reverse=True,
     )
-    retained: list[Path] = []
+    latest = candidates[0] if candidates else None
+    total_bytes = sum(_tree_size(path) for path in candidates)
     removed: list[str] = []
-    retained_bytes = 0
-    for bundle in candidates:
-        size = _tree_size(bundle)
-        if len(retained) < keep and retained_bytes + size <= max_bytes:
-            retained.append(bundle)
-            retained_bytes += size
+    count = len(candidates)
+    for bundle in reversed(candidates):
+        if count <= keep and total_bytes <= max_bytes:
+            break
+        if bundle == latest or _bundle_state(root, bundle.name) != "transferred":
             continue
+        size = _tree_size(bundle)
         for child in bundle.rglob("*"):
             if child.is_dir() and not child.is_symlink():
                 child.chmod(0o700)
@@ -120,12 +167,33 @@ def prune_bundles(root: Path, *, keep: int, max_bytes: int) -> list[str]:
                 child.chmod(0o600)
         bundle.chmod(0o700)
         shutil.rmtree(bundle)
+        _state_path(root, bundle.name).unlink(missing_ok=True)
         removed.append(bundle.name)
+        count -= 1
+        total_bytes -= size
     return removed
 
 
+def preflight_capacity(root: Path, *, estimated_bytes: int, keep: int, max_bytes: int,
+                       reserve_bytes: int = DEFAULT_RESERVE_BYTES, free_bytes: int | None = None) -> None:
+    if estimated_bytes < 1 or reserve_bytes < 0:
+        raise BackupError("invalid bundle size estimate or free-space reserve")
+    if estimated_bytes > max_bytes:
+        raise BackupError("new bundle exceeds the configured local storage limit")
+    if free_bytes is None:
+        free_bytes = shutil.disk_usage(root).free
+    if estimated_bytes + reserve_bytes > free_bytes:
+        raise BackupError("insufficient free disk capacity for the estimated bundle")
+    prune_bundles(root, keep=keep, max_bytes=max_bytes)
+    current = [path for path in root.iterdir() if SNAPSHOT_PATTERN.fullmatch(path.name)
+               and path.is_dir() and not path.is_symlink()]
+    if len(current) + 1 > keep or sum(_tree_size(path) for path in current) + estimated_bytes > max_bytes:
+        raise BackupError("retention limit is occupied by pending or protected recovery bundles")
+
+
 def create_bundle(
-    config: BackupConfig, snapshot_id: str, destination: Path, *, keep: int = 2, max_bytes: int = 2 * 1024**3
+    config: BackupConfig, snapshot_id: str, destination: Path, *, keep: int = 2, max_bytes: int = 2 * 1024**3,
+    reserve_bytes: int = DEFAULT_RESERVE_BYTES,
 ) -> Path:
     """Publish a bundle only after its asset bytes match the immutable inventory."""
     manager = BackupManager(config)
@@ -139,42 +207,63 @@ def create_bundle(
     published = root / snapshot_id
     if published.exists() or published.is_symlink():
         raise BackupError("bundle already exists")
-    stage = Path(tempfile.mkdtemp(prefix=".mise-bundle-", dir=root))
+    lock_fd = os.open(root / ".bundle-retention.lock", os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
     try:
+        fcntl.flock(lock_fd, fcntl.LOCK_EX)
         with operation_lock(config.database_path):
             snapshot = manager.verify(snapshot_id)
             entries = json.loads((snapshot / "assets.json").read_text())["assets"]
-            shutil.copytree(snapshot, stage / snapshot_id)
-            (stage / snapshot_id).chmod(0o700)
-            assets = stage / "assets"
-            assets.mkdir(mode=0o700)
-            for entry in entries:
-                _copy_asset(config.data_dir, entry["path"], assets, entry["size"], entry["sha256"])
-            verify_bundle(config, stage, snapshot_id)
-            if _tree_size(stage) > max_bytes:
-                raise BackupError("new bundle exceeds the configured local storage limit")
-            if published.exists() or published.is_symlink():
-                raise BackupError("bundle already exists")
-            os.rename(stage, published)
-            prune_bundles(root, keep=keep, max_bytes=max_bytes)
+            estimate = _tree_size(snapshot) + sum(entry["size"] for entry in entries) + 1024 * 1024
+            preflight_capacity(root, estimated_bytes=estimate, keep=keep, max_bytes=max_bytes,
+                               reserve_bytes=reserve_bytes)
+            stage = Path(tempfile.mkdtemp(prefix=".mise-bundle-", dir=root))
+            try:
+                shutil.copytree(snapshot, stage / snapshot_id)
+                (stage / snapshot_id).chmod(0o700)
+                assets = stage / "assets"
+                assets.mkdir(mode=0o700)
+                for entry in entries:
+                    _copy_asset(config.data_dir, entry["path"], assets, entry["size"], entry["sha256"])
+                verify_bundle(config, stage, snapshot_id)
+                if _tree_size(stage) > max_bytes:
+                    raise BackupError("new bundle exceeds the configured local storage limit")
+                if published.exists() or published.is_symlink():
+                    raise BackupError("bundle already exists")
+                os.rename(stage, published)
+                _set_bundle_state_unlocked(root, snapshot_id, "pending")
+            finally:
+                if stage.exists():
+                    shutil.rmtree(stage)
         return published
     finally:
-        if stage.exists():
-            shutil.rmtree(stage)
+        fcntl.flock(lock_fd, fcntl.LOCK_UN)
+        os.close(lock_fd)
 
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("command", choices=("create", "verify"))
+    parser.add_argument("command", choices=("create", "verify", "set-state", "prune"))
     parser.add_argument("snapshot")
     parser.add_argument("destination", type=Path)
     parser.add_argument("--keep", type=int, default=int(os.environ.get("MISE_BACKUP_BUNDLE_RETENTION", "2")))
     parser.add_argument("--max-bytes", type=int, default=int(os.environ.get("MISE_BACKUP_BUNDLE_MAX_BYTES", str(2 * 1024**3))))
+    parser.add_argument("--reserve-bytes", type=int, default=int(os.environ.get("MISE_BACKUP_BUNDLE_RESERVE_BYTES", str(DEFAULT_RESERVE_BYTES))))
+    parser.add_argument("state", nargs="?", choices=("pending", "active", "transferred"))
     args = parser.parse_args()
     try:
         config = BackupConfig.from_environment()
-        if args.command == "create":
-            print(create_bundle(config, args.snapshot, args.destination, keep=args.keep, max_bytes=args.max_bytes))
+        if args.command == "set-state":
+            if not args.state:
+                parser.error("set-state requires a state")
+            set_bundle_state(args.destination, args.snapshot, args.state)
+        elif args.command == "prune":
+            print("removed=" + ",".join(prune_bundles(args.destination, keep=args.keep, max_bytes=args.max_bytes)))
+        elif args.command == "create":
+            if args.state:
+                set_bundle_state(args.destination, args.snapshot, args.state)
+            else:
+                print(create_bundle(config, args.snapshot, args.destination, keep=args.keep,
+                                    max_bytes=args.max_bytes, reserve_bytes=args.reserve_bytes))
         else:
             verify_bundle(config, args.destination, args.snapshot)
             print("bundle verified")

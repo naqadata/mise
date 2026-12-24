@@ -42,13 +42,13 @@ def test_marker_is_sent_only_after_bundle(tmp_path: Path) -> None:
     result, calls = run_transfer(tmp_path)
     assert result.returncode == 0, result.stderr
     assert calls[0] == "bundle"
-    assert len(calls) == 3
-    assert f"/{SNAPSHOT}/" in calls[1]
-    assert f":{SNAPSHOT}/READY" in calls[2]
+    assert len(calls) == 6
+    assert f"/{SNAPSHOT}/" in calls[2]
+    assert f":{SNAPSHOT}/READY" in calls[3]
 
 
 def test_failed_transfer_never_sends_ready_marker(tmp_path: Path) -> None:
     result, calls = run_transfer(tmp_path, fail_first_transfer=True)
     assert result.returncode != 0
-    assert len(calls) == 2
+    assert len(calls) == 4
     assert all("READY" not in call for call in calls)
