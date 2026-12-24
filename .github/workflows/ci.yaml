@@ -78,4 +78,4 @@ jobs:
 
       - name: Verify ownership and invalid-guest cleanup
         shell: pwsh
-        run: ./tests/test-portproxy-collision.ps1 -ScriptSource scripts/refresh-mise-prod-portproxy.ps1
+        run: ./tests/test-portproxy-collision.ps1 -ScriptSource (Get-Content -Raw scripts/refresh-mise-prod-portproxy.ps1)
