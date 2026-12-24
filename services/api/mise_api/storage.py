@@ -88,7 +88,8 @@ MIGRATIONS = {
 }
 
 
-def _normalized(value: str) -> str:
+def normalize_taxonomy_value(value: str) -> str:
+    """Return the canonical identity used for category and tag metadata."""
     return " ".join(unicodedata.normalize("NFKC", value).casefold().split())
 
 
@@ -97,10 +98,10 @@ def _save_metadata(connection: sqlite3.Connection, recipe_id: str, payload: dict
     connection.execute(
         "INSERT OR REPLACE INTO recipe_metadata (recipe_id, title, category, cuisine, tags) "
         "VALUES (?, ?, ?, ?, ?)",
-        (recipe_id, _normalized(recipe["title"]),
-         _normalized(recipe["category"]) if "category" in recipe else None,
-         _normalized(recipe["cuisine"]) if "cuisine" in recipe else None,
-         json.dumps(sorted({_normalized(tag) for tag in recipe.get("tags", [])}), ensure_ascii=False)),
+        (recipe_id, normalize_taxonomy_value(recipe["title"]),
+         normalize_taxonomy_value(recipe["category"]) if "category" in recipe else None,
+         normalize_taxonomy_value(recipe["cuisine"]) if "cuisine" in recipe else None,
+         json.dumps(sorted({normalize_taxonomy_value(tag) for tag in recipe.get("tags", [])}), ensure_ascii=False)),
     )
 
 
@@ -218,7 +219,7 @@ class RecipeStore:
 
     def taxonomy(self, query: str, limit: int) -> dict[str, list[str]]:
         """Return only currently used, normalized category and tag suggestions."""
-        needle = _normalized(query)
+        needle = normalize_taxonomy_value(query)
         connection = _connect(self.path)
         try:
             categories = connection.execute(

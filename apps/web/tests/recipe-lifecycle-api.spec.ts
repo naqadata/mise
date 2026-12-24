@@ -86,7 +86,7 @@ test('downloads canonical bytes and refreshes a populated library after deletion
   await page.getByRole('button', { name: 'Delete permanently' }).click();
   await expect(page.getByRole('heading', { name: 'Cookbook', level: 1 })).toBeVisible();
   await expect(card).toHaveCount(0);
-  await expect(page.getByText('Your cookbook is ready for its first recipe.')).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Your cookbook is ready' })).toBeVisible();
   expect(pageLoads).toBe(1);
   expect((await request.get(recipeUrl)).status()).toBe(404);
   expect(errors).toEqual([]);
