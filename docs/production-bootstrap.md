@@ -40,16 +40,23 @@ sudo systemctl start mise-address-refresh.service
 sudo systemctl status mise-address-refresh.service --no-pager
 ```
 
-Refresh the Cortana LAN listener after Windows startup using
-`refresh-mise-prod-portproxy.ps1` with the current LAN interface/address,
-trusted LAN CIDR, Default Switch network and ports. A Scheduled Task can call
-the reviewed script at boot and repeat every five minutes. The task must run
-elevated; the script checks the guest is running, uses Hyper-V KVP to find its
-current address, refuses to overwrite a portproxy target outside the expected
-guest network, and scopes its Windows Firewall rule to the named LAN interface
-and trusted LAN CIDR. Verify `http://cortana:8080/api/health` after guest or
-host reboot and confirm the firewall rule and portproxy destination. Do not
-bind the listener to `0.0.0.0` or add VPN interfaces to the trusted LAN.
+From elevated Cortana PowerShell, run the tracked task installer with the
+current LAN address, interface, trusted LAN CIDR and optional switch interface:
+
+```powershell
+./scripts/install-mise-listener-task.ps1 -LanAddress 10.0.1.118 `
+  -LanInterface Ethernet -TrustedLan 10.0.1.0/24
+```
+
+It installs only the Mise refresh script under ProgramData and registers one
+SYSTEM task for startup and five-minute retries. The refresh script derives
+the current guest subnet from the existing Default Switch interface, uses
+Hyper-V KVP for the current guest address, replaces the exact Mise listener
+when that address changes, and leaves other portproxy entries alone. It
+reapplies the named firewall rule each time. Verify
+`http://cortana:8080/api/health` after guest or host reboot and confirm the
+firewall rule and portproxy destination. Do not bind the listener to
+`0.0.0.0` or add VPN interfaces to the trusted LAN.
 
 Address refresh files are prepared in the MISE-50 worktree. They have not been
 installed or verified across a reboot. Desktop and Android LAN access passed;

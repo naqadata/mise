@@ -54,16 +54,39 @@ if ($trustedPrefix -lt 1 -or $trustedPrefix -gt 32 -or
     -not (Test-IPv4Network -Address $LanAddress.ToString() -Network $trustedAddress -Prefix $trustedPrefix)) {
     throw "The trusted LAN must be an IPv4 network containing the approved LAN address."
 }
+$firewallName = "Mise production LAN listener"
+function Disable-MiseListener([string] $Reason) {
+    $matches = @(netsh interface portproxy show v4tov4 | ForEach-Object {
+        $fields = ($_ -split '\s+') | Where-Object { $_ }
+        if ($fields.Count -eq 4 -and $fields[0] -eq $LanAddress.ToString() -and $fields[1] -eq "$HostPort") { ,$fields }
+    })
+    if ($matches.Count -gt 1) { throw "Multiple Mise listeners found while $Reason; inspect them manually." }
+    if ($matches.Count -eq 1) {
+        netsh interface portproxy delete v4tov4 listenaddress=$LanAddress listenport=$HostPort | Out-Null
+        if ($LASTEXITCODE -ne 0) { throw "Could not remove the stale Mise listener while $Reason." }
+    }
+    $ownedFirewall = Get-NetFirewallRule -DisplayName $firewallName -ErrorAction SilentlyContinue
+    if ($ownedFirewall) { $ownedFirewall | Remove-NetFirewallRule }
+}
 $vm = Get-VM -Name $vmName -ErrorAction Stop
-if ($vm.State -ne "Running") { throw "mise-prod is not running; refusing to publish its port." }
+if ($vm.State -ne "Running") {
+    Disable-MiseListener "the guest is not running"
+    throw "mise-prod is not running; the exact Mise listener was removed."
+}
 $adapter = Get-VMNetworkAdapter -VMName $vmName -ErrorAction Stop
-if ($adapter.Count -ne 1 -or $adapter.SwitchName -ne $switchName) { throw "mise-prod is not attached only to the existing Default Switch." }
+if ($adapter.Count -ne 1 -or $adapter.SwitchName -ne $switchName) {
+    Disable-MiseListener "the guest is not attached to the existing Default Switch"
+    throw "mise-prod is not attached only to the existing Default Switch; the exact Mise listener was removed."
+}
 $addresses = @(
     foreach ($candidate in $adapter.IPAddresses) {
         if ($candidate -match '^\d+\.\d+\.\d+\.\d+$' -and (Test-IPv4Network -Address $candidate -Network $guestNetworkAddress -Prefix $guestPrefix)) { $candidate }
     }
 )
-if ($addresses.Count -ne 1) { throw "Expected exactly one IPv4 address from Hyper-V KVP." }
+if ($addresses.Count -ne 1) {
+    Disable-MiseListener "the current guest address is unavailable or outside the live Default Switch subnet"
+    throw "Expected exactly one IPv4 address from Hyper-V KVP; the exact Mise listener was removed."
+}
 $guest = [System.Net.IPAddress]::Parse([string]$addresses[0])
 $guestBytes = [System.Net.IPAddress]::Parse([string]$addresses[0]).GetAddressBytes()
 $networkBytes = [System.Net.IPAddress]::Parse([string]$guestNetworkAddress).GetAddressBytes()
@@ -106,7 +129,6 @@ if (Test-Path -LiteralPath $StateFile) {
     }
 }
 
-$firewallName = "Mise production LAN listener"
 $rule = Get-NetFirewallRule -DisplayName $firewallName -ErrorAction SilentlyContinue
 if ($rule) { Remove-NetFirewallRule -DisplayName $firewallName }
 New-NetFirewallRule -DisplayName $firewallName -Direction Inbound -Action Allow -Enabled True `

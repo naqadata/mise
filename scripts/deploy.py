@@ -28,7 +28,6 @@ RELEASE_PATHS = (
     "contracts/submission-v1.schema.json",
     "compose.private.yaml",
     "compose.importer.yaml",
-    "deploy/mise-address-refresh.service",
 )
 
 
