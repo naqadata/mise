@@ -36,6 +36,8 @@ async function mockLibrary(page: Page, items = recipes) {
     const url = new URL(route.request().url());
     if (url.pathname === '/api/health') return route.fulfill({ json: { service: 'mise-api', status: 'ok' } });
     if (url.pathname === '/api/recipes/search') return route.fulfill({ json: result(route.request().postDataJSON()) });
+    const detail = items.find(item => url.pathname === `/api/recipes/${item.id}`);
+    if (detail) return route.fulfill({ json: { ...detail, revision: 1, payload: { ...detail.payload, provenance: { source: 'manual' } } } });
     errors.push(`Unexpected request: ${url.pathname}`);
     return route.abort();
   });
@@ -53,7 +55,9 @@ test('grid and compact list render recipes and persist the chosen view', async (
   await page.screenshot({ path: testInfo.outputPath('library-grid-desktop.png'), fullPage: true });
   await page.getByRole('button', { name: 'List', exact: true }).click();
   await expect(page.locator('.recipe-library')).toHaveClass(/recipe-library-list/);
-  expect(await page.locator('.recipe-card-link').evaluateAll(links => links.map(link => getComputedStyle(link).gridColumnStart))).toEqual(['4', '4', '4', '4', '4', '4']);
+  const desktopLinkRects = await page.locator('.recipe-card-link').evaluateAll(links => links.map(link => ({ x: link.getBoundingClientRect().x, right: link.getBoundingClientRect().right })));
+  expect(Math.max(...desktopLinkRects.map(rect => rect.x)) - Math.min(...desktopLinkRects.map(rect => rect.x))).toBeLessThan(2);
+  expect(desktopLinkRects.every(rect => rect.right <= 1440)).toBe(true);
   await page.screenshot({ path: testInfo.outputPath('library-list-desktop.png'), fullPage: true });
   await page.reload();
   await expect(page.locator('.recipe-library')).toHaveClass(/recipe-library-list/);
@@ -71,7 +75,9 @@ test('category shortcuts filter recipes and the categories page opens the same s
   await expect(page.getByRole('button', { name: /Quick beans/ })).toBeVisible();
   await expect(page.getByRole('button', { name: /Apple cake/ })).toHaveCount(0);
   await page.getByRole('button', { name: 'List', exact: true }).click();
-  expect(await page.locator('.recipe-card-link').evaluateAll(links => links.map(link => `${getComputedStyle(link).gridColumnStart}:${getComputedStyle(link).gridRowStart}`))).toEqual(['2:1', '2:1', '2:1']);
+  const mobileLinkRects = await page.locator('.recipe-card-link').evaluateAll(links => links.map(link => ({ x: link.getBoundingClientRect().x, right: link.getBoundingClientRect().right, cardRight: link.closest('.recipe-card')!.getBoundingClientRect().right })));
+  expect(Math.max(...mobileLinkRects.map(rect => rect.x)) - Math.min(...mobileLinkRects.map(rect => rect.x))).toBeLessThan(2);
+  expect(mobileLinkRects.every(rect => rect.right <= rect.cardRight)).toBe(true);
   await page.screenshot({ path: testInfo.outputPath('library-list-mobile-mixed-descriptions.png'), fullPage: true });
   await page.getByRole('button', { name: 'Categories' }).click();
   await expect(page.getByRole('button', { name: /Breakfast 1 recipes/ })).toBeVisible();
@@ -99,6 +105,177 @@ test('search filters combine normalized categories, tags and favorite IDs', asyn
   await expect(page.getByRole('button', { name: /Bean stew/ })).toHaveCount(0);
   await expect(page.getByText('1 of 1 recipe')).toBeVisible();
   await expect(page.getByRole('button', { name: 'All recipes 6' })).toBeVisible();
+});
+
+test('favorites persist across library, detail, reload, and recent navigation', async ({ page }) => {
+  await mockLibrary(page);
+  await page.goto('/');
+  await page.locator('.recipe-card').filter({ hasText: 'Garden soup' }).getByRole('button', { name: 'Add to favorites' }).click();
+  await expect.poll(() => page.evaluate(() => localStorage.getItem('mise.favoriteIds'))).toBe('["soup"]');
+  await page.locator('.sidebar').getByRole('button', { name: 'Favorites' }).click();
+  await expect(page.getByRole('button', { name: /Garden soup/ })).toBeVisible();
+  await expect(page.getByRole('button', { name: /Morning bread/ })).toHaveCount(0);
+  await page.getByRole('button', { name: /Garden soup/ }).click();
+  await page.getByRole('button', { name: '★ Remove favorite' }).click();
+  await page.getByRole('button', { name: '← Cookbook' }).click();
+  await expect.poll(() => page.evaluate(() => localStorage.getItem('mise.favoriteIds'))).toBe('[]');
+  await page.reload();
+  await expect(page.getByRole('button', { name: /Garden soup/ })).toBeVisible();
+  await page.locator('.sidebar').getByRole('button', { name: 'Recently added' }).click();
+  await expect(page.getByRole('heading', { name: 'Recently added' })).toBeVisible();
+});
+
+test('favorite storage failure preserves state and can be retried', async ({ page }) => {
+  await page.addInitScript(() => {
+    Object.defineProperty(window, '__failFavoriteSave', { value: true, writable: true });
+    const nativeSetItem = Storage.prototype.setItem;
+    Storage.prototype.setItem = function (key, value) {
+      if (key === 'mise.favoriteIds' && (window as Window & { __failFavoriteSave?: boolean }).__failFavoriteSave) throw new DOMException('blocked', 'QuotaExceededError');
+      nativeSetItem.call(this, key, value);
+    };
+  });
+  await mockLibrary(page);
+  await page.goto('/');
+  const card = page.locator('.recipe-card').filter({ hasText: 'Garden soup' });
+  await card.getByRole('button', { name: 'Add to favorites' }).click();
+  await expect(page.getByRole('alert')).toContainText('could not be saved');
+  await expect(card.getByRole('button', { name: 'Add to favorites' })).toHaveAttribute('aria-pressed', 'false');
+  await page.evaluate(() => { (window as Window & { __failFavoriteSave?: boolean }).__failFavoriteSave = false; });
+  await card.getByRole('button', { name: 'Add to favorites' }).click();
+  await expect.poll(() => page.evaluate(() => localStorage.getItem('mise.favoriteIds'))).toBe('["soup"]');
+});
+
+test('Favorites and Recently added use section criteria for every page with combined filters', async ({ page }) => {
+  const items = Array.from({ length: 205 }, (_, index) => ({
+    id: `page-${String(index).padStart(3, '0')}`,
+    payload: { recipe: { ...source.recipe, title: `Paged recipe ${String(index).padStart(3, '0')}`, category: 'Dinner', tags: ['weeknight'] } },
+  })).reverse();
+  const allIds = items.map(item => item.id);
+  const favorites = allIds.slice(0, 105);
+  const requests: Record<string, unknown>[] = [];
+  await page.addInitScript(ids => localStorage.setItem('mise.favoriteIds', JSON.stringify(ids)), favorites);
+  await page.route('**/api/health', route => route.fulfill({ json: { service: 'mise-api', status: 'ok' } }));
+  await page.route('**/api/recipes/search', route => {
+    const criteria = route.request().postDataJSON() as Record<string, unknown>;
+    requests.push(criteria);
+    let matches = items;
+    if (criteria.category) matches = matches.filter(item => item.payload.recipe.category === 'Dinner');
+    if (criteria.tag) matches = matches.filter(item => item.payload.recipe.tags?.includes('weeknight'));
+    if (criteria.favorites_only) matches = matches.filter(item => (criteria.favorite_ids as string[]).includes(item.id));
+    const offset = Number(criteria.offset || 0);
+    return route.fulfill({ json: { items: matches.slice(offset, offset + 100), categoryIdentities: Object.fromEntries(items.map(item => [item.id, 'dinner'])), total: matches.length, allTotal: items.length, categories: [{ identity: 'dinner', label: 'Dinner', count: items.length }], tags: [{ identity: 'weeknight', label: 'weeknight', count: items.length }] } });
+  });
+  await page.goto('/');
+  await page.getByLabel('Favorites only').check();
+  await page.locator('.sidebar').getByRole('button', { name: 'Favorites' }).click();
+  await page.getByLabel('Category', { exact: true }).selectOption('dinner');
+  await page.getByLabel('Tag', { exact: true }).selectOption('weeknight');
+  await expect(page.getByText('100 of 105 recipes')).toBeVisible();
+  await page.getByRole('button', { name: 'Load more recipes' }).click();
+  await expect(page.getByText('105 of 105 recipes')).toBeVisible();
+  const favoritePages = requests.filter(request => request.favorites_only === true);
+  expect(favoritePages.map(request => [request.offset, request.category, request.tag])).toContainEqual([0, 'dinner', 'weeknight']);
+  expect(favoritePages.map(request => [request.offset, request.category, request.tag])).toContainEqual([100, 'dinner', 'weeknight']);
+  expect(favoritePages.every(request => (request.favorite_ids as string[]).length === 105)).toBe(true);
+
+  const recentRequest = page.waitForRequest(request => request.url().includes('/api/recipes/search') && request.postDataJSON()?.sort === 'added' && request.postDataJSON()?.offset === 0);
+  await page.locator('.sidebar').getByRole('button', { name: 'Recently added' }).click();
+  await recentRequest;
+  await expect.poll(() => (requests.findLast(request => request.sort === 'added' && request.offset === 0) as Record<string, unknown> | undefined)?.favorites_only, { message: JSON.stringify(requests.slice(-5)) }).toBe(false);
+  await expect(page.getByRole('button', { name: /Paged recipe 204/ })).toBeVisible();
+  await expect(page.getByLabel('Favorites only')).toHaveCount(0);
+  expect((requests.at(-1) as Record<string, unknown>).sort).toBe('added');
+  expect((requests.at(-1) as Record<string, unknown>).favorites_only, JSON.stringify(requests.slice(-5))).toBe(false);
+  expect((requests.at(-1) as Record<string, unknown>).favorite_ids).toEqual([]);
+  await page.getByRole('button', { name: 'Load more recipes' }).click();
+  await expect(page.getByText('200 of 205 recipes')).toBeVisible();
+  const recentPages = requests.filter(request => request.sort === 'added');
+  expect(recentPages.map(request => [request.offset, request.category, request.tag])).toContainEqual([0, 'dinner', 'weeknight']);
+  expect(recentPages.map(request => [request.offset, request.category, request.tag])).toContainEqual([100, 'dinner', 'weeknight']);
+  expect(recentPages.every(request => request.favorites_only === false && JSON.stringify(request.favorite_ids) === '[]')).toBe(true);
+});
+
+test('explicit return refreshes a paged Favorites list after unfavoriting and restores scroll after response', async ({ page }) => {
+  const items = Array.from({ length: 120 }, (_, index) => ({ id: `return-${String(index).padStart(3, '0')}`, payload: { recipe: { ...source.recipe, title: `Return recipe ${String(index).padStart(3, '0')}`, category: 'Dinner' } } }));
+  const favoriteIds = items.map(item => item.id);
+  let searchCount = 0;
+  let releaseReturn!: () => void;
+  const delayedReturn = new Promise<void>(resolve => { releaseReturn = resolve; });
+  await page.addInitScript(ids => localStorage.setItem('mise.favoriteIds', JSON.stringify(ids)), favoriteIds);
+  await page.route('**/api/health', route => route.fulfill({ json: { service: 'mise-api', status: 'ok' } }));
+  await page.route('**/api/recipes/search', async route => {
+    searchCount += 1;
+    const criteria = route.request().postDataJSON();
+    if (searchCount === 4 && criteria.favorites_only) await delayedReturn;
+    const matches = items.filter(item => !criteria.favorites_only || (criteria.favorite_ids as string[]).includes(item.id));
+    const offset = Number(criteria.offset || 0);
+    return route.fulfill({ json: { items: matches.slice(offset, offset + 100), categoryIdentities: {}, total: matches.length, allTotal: items.length, categories: [{ identity: 'dinner', label: 'Dinner', count: items.length }], tags: [] } });
+  });
+  await page.route('**/api/recipes/return-*', route => {
+    const id = new URL(route.request().url()).pathname.split('/').at(-1)!;
+    const item = items.find(candidate => candidate.id === id);
+    if (item) return route.fulfill({ json: { ...item, revision: 1, payload: { ...item.payload, provenance: {} } } });
+    return route.abort();
+  });
+  await page.goto('/');
+  const favoritesResponse = page.waitForResponse(response => response.url().includes('/api/recipes/search') && response.request().postDataJSON()?.favorites_only === true && response.request().postDataJSON()?.offset === 0);
+  await page.locator('.sidebar').getByRole('button', { name: 'Favorites' }).click();
+  await favoritesResponse;
+  await expect(page.getByText('100 of 120 recipes')).toBeVisible();
+  await page.getByRole('button', { name: 'Load more recipes' }).click();
+  await expect(page.getByText('120 of 120 recipes')).toBeVisible();
+  const target = page.getByRole('button', { name: /Return recipe 105/ });
+  await target.scrollIntoViewIfNeeded();
+  const savedScroll = await page.evaluate(() => window.scrollY);
+  await target.click();
+  await page.getByRole('button', { name: '★ Remove favorite' }).click();
+  await page.getByRole('button', { name: '← Cookbook' }).click();
+  await expect(page.getByRole('heading', { name: 'Favorites' })).toBeVisible();
+  await expect(target).toBeVisible();
+  releaseReturn();
+  await expect(page.getByRole('button', { name: /Return recipe 105/ })).toHaveCount(0);
+  await expect(page.getByText('119 of 119 recipes')).toBeVisible();
+  expect(Math.abs(await page.evaluate(() => window.scrollY) - savedScroll)).toBeLessThan(300);
+});
+
+test('browser back refreshes Recently added pages and restores scroll after delayed results', async ({ page }) => {
+  const items = Array.from({ length: 120 }, (_, index) => ({ id: `back-${String(index).padStart(3, '0')}`, payload: { recipe: { ...source.recipe, title: `Back recipe ${String(index).padStart(3, '0')}`, category: 'Dinner' } } }));
+  let searchCount = 0;
+  let releaseReturn!: () => void;
+  const delayedReturn = new Promise<void>(resolve => { releaseReturn = resolve; });
+  await page.route('**/api/health', route => route.fulfill({ json: { service: 'mise-api', status: 'ok' } }));
+  await page.route('**/api/recipes/search', async route => {
+    searchCount += 1;
+    const criteria = route.request().postDataJSON();
+    if (searchCount === 4) await delayedReturn;
+    const offset = Number(criteria.offset || 0);
+    return route.fulfill({ json: { items: items.slice(offset, offset + 100), categoryIdentities: {}, total: items.length, allTotal: items.length, categories: [], tags: [] } });
+  });
+  await page.route('**/api/recipes/back-*', route => {
+    const id = new URL(route.request().url()).pathname.split('/').at(-1)!;
+    const item = items.find(candidate => candidate.id === id);
+    if (item) return route.fulfill({ json: { ...item, revision: 1, payload: { ...item.payload, provenance: {} } } });
+    return route.abort();
+  });
+  await page.goto('/');
+  const recentResponse = page.waitForResponse(response => response.url().includes('/api/recipes/search') && response.request().postDataJSON()?.sort === 'added' && response.request().postDataJSON()?.offset === 0);
+  await page.locator('.sidebar').getByRole('button', { name: 'Recently added' }).click();
+  await recentResponse;
+  await expect(page.getByText('100 of 120 recipes')).toBeVisible();
+  await page.getByRole('button', { name: 'Load more recipes' }).click();
+  await expect(page.getByText('120 of 120 recipes')).toBeVisible();
+  const target = page.getByRole('button', { name: /Back recipe 105/ });
+  await target.scrollIntoViewIfNeeded();
+  const savedScroll = await page.evaluate(() => window.scrollY);
+  await target.click();
+  await expect(page.getByRole('heading', { name: 'Back recipe 105' })).toBeVisible();
+  await page.goBack();
+  await expect(page.getByRole('heading', { name: 'Recently added' })).toBeVisible();
+  await expect(target).toBeVisible();
+  releaseReturn();
+  await expect(page.getByRole('button', { name: /Back recipe 105/ })).toBeVisible();
+  await expect(page.getByText('120 of 120 recipes')).toBeVisible();
+  expect(Math.abs(await page.evaluate(() => window.scrollY) - savedScroll)).toBeLessThan(300);
 });
 
 test('filter controls retain focus during refresh and support successive changes', async ({ page }) => {
