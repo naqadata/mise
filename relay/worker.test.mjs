@@ -8,7 +8,7 @@ import worker from './worker.mjs';
 import { canonicalDigest } from './contract.mjs';
 const fixture = JSON.parse(readFileSync(new URL('../contracts/fixture-envelope-synthetic.json',import.meta.url)));
 function database(path = ':memory:', initialize = true) {
- const sql = new DatabaseSync(path); if (initialize) for (const file of ['0000_overrated_ultron.sql','0001_fair_silver_surfer.sql']) sql.exec(readFileSync(new URL(`./drizzle/${file}`,import.meta.url),'utf8'));
+ const sql = new DatabaseSync(path); if (initialize) for (const file of ['0000_overrated_ultron.sql','0001_fair_silver_surfer.sql','0002_lovely_masked_marvel.sql']) sql.exec(readFileSync(new URL(`./drizzle/${file}`,import.meta.url),'utf8'));
  return { sql, prepare(query) { return {bind(...args) { const stmt=sql.prepare(query); return {async run(){return stmt.run(...args)},async first(){return stmt.get(...args) ?? null},async all(){return {results:stmt.all(...args)}}};}};}};
 }
 const token='a'.repeat(64), headers={'content-type':'application/json','oai-authenticated-user-id':'owner'};
@@ -179,7 +179,7 @@ test('MCP preview is read-only and submit requires the exact approved digest',as
  const DB=database(),env={DB,OWNER_ID:'owner',IMPORTER_TOKEN:token};
  const list=await worker.fetch(request('/mcp','POST',{jsonrpc:'2.0',id:1,method:'tools/list'},headers),env);
  const tools=(await list.json()).result.tools;
- assert.deepEqual(tools.map(t=>t.name),['schema','preview','submit','receipt_status']);
+ assert.deepEqual(tools.map(t=>t.name),['schema','preview','submit','receipt_status','worker_request','request_status']);
  assert.match(tools.find(t=>t.name==='preview').description,/does not queue or save recipe content/i);
  const envelope=structuredClone(fixture);
  const preview=await rpc(env,'preview',envelope);
@@ -229,4 +229,91 @@ test('cancel leaves queue untouched and uncertain retries remain idempotent',asy
  const retry=JSON.parse((await rpc(env,'submit',{...envelope,previewToken:fresh.previewToken})).body.result.content[0].text);
  assert.equal(first.state,'queued'); assert.deepEqual(retry,first);
  assert.equal(DB.sql.prepare('SELECT count(*) AS n FROM submissions').get().n,1);
+});
+
+test('short-lived worker request is owner-only, idempotent, and completed through the machine route',async()=>{
+ const DB=database(),env={DB,OWNER_ID:'owner',IMPORTER_TOKEN:token};
+ const id='123e4567-e89b-42d3-a456-426614174110';
+ const args={id,operation:'relay.health',arguments:{component:'worker'}};
+ const denied=await rpc(env,'worker_request',args,{'content-type':'application/json'});
+ assert.equal(denied.status,403);
+ const unlisted=JSON.parse((await rpc(env,'worker_request',{id,operation:'recipe.get',arguments:{recipeId:'synthetic-only'}})).body.result.content[0].text);
+ assert.equal(unlisted.error,'invalid request');
+ const first=JSON.parse((await rpc(env,'worker_request',args)).body.result.content[0].text);
+ assert.equal(first.state,'pending');
+ const original=DB.sql.prepare('SELECT fingerprint,expires_at FROM relay_requests WHERE id=?').get(id);
+ const retry=JSON.parse((await rpc(env,'worker_request',args)).body.result.content[0].text);
+ assert.equal(retry.expiresAt,first.expiresAt);
+ assert.equal(DB.sql.prepare('SELECT expires_at FROM relay_requests WHERE id=?').get(id).expires_at,original.expires_at);
+ const conflict=JSON.parse((await rpc(env,'worker_request',{...args,arguments:{component:'relay'}})).body.result.content[0].text);
+ assert.equal(conflict.error,'conflict');
+ const machine={'content-type':'application/json','x-mise-importer-token':token};
+ assert.equal((await worker.fetch(request('/api/worker/pending','GET',undefined,{}),env)).status,403);
+ assert.equal((await worker.fetch(request('/api/worker/pending','GET',undefined,{'x-mise-importer-token':'b'.repeat(64)}),env)).status,403);
+ assert.equal((await worker.fetch(request('/api/worker/pending?offset=1','GET',undefined,machine),env)).status,400);
+ const poll=await worker.fetch(request('/api/worker/pending','GET',undefined,machine),env);
+ const item=(await poll.json()).items[0];
+ assert.equal(item.id,id); assert.equal(item.fingerprint,original.fingerprint);
+ const result={ok:true,result:{component:'worker',status:'available'}};
+ const complete={id,fingerprint:item.fingerprint,result};
+ assert.equal((await worker.fetch(request('/api/worker/complete','POST',complete,machine),env)).status,200);
+ assert.equal((await worker.fetch(request('/api/worker/complete','POST',complete,machine),env)).status,200);
+ assert.equal((await worker.fetch(request('/api/worker/complete','POST',{...complete,result:{ok:true,result:{component:'worker',status:'changed'}}},machine),env)).status,409);
+ assert.deepEqual(JSON.parse((await rpc(env,'request_status',{id})).body.result.content[0].text),{state:'completed',result});
+});
+
+test('expired worker result is hidden, physically removed, and rejects late completion',async()=>{
+ const DB=database(),env={DB,OWNER_ID:'owner',IMPORTER_TOKEN:token};
+ const id='123e4567-e89b-42d3-a456-426614174111';
+ const args={id,operation:'relay.health',arguments:{component:'relay'}};
+ const requestValue=JSON.parse((await rpc(env,'worker_request',args)).body.result.content[0].text);
+ const row=DB.sql.prepare('SELECT fingerprint FROM relay_requests WHERE id=?').get(id);
+ DB.sql.prepare('UPDATE relay_requests SET expires_at=? WHERE id=?').run(Math.floor(Date.now()/1000)-1,id);
+ assert.deepEqual(JSON.parse((await rpc(env,'request_status',{id})).body.result.content[0].text),{state:'expired'});
+ assert.equal(DB.sql.prepare('SELECT count(*) AS n FROM relay_requests WHERE id=?').get(id).n,0);
+ const machine={'content-type':'application/json','x-mise-importer-token':token};
+ const late=await worker.fetch(request('/api/worker/complete','POST',{id,fingerprint:row.fingerprint,result:{ok:true,result:{component:'relay',status:'available'}}},machine),env);
+ assert.equal(late.status,404);
+ const poll=await worker.fetch(request('/api/worker/pending','GET',undefined,machine),env);
+ assert.deepEqual((await poll.json()).items,[]);
+ assert.ok(requestValue.expiresAt>0);
+});
+
+test('concurrent request admission respects the cap and only one completion wins',async()=>{
+ const DB=database(),env={DB,OWNER_ID:'owner',IMPORTER_TOKEN:token};
+ const now=Math.floor(Date.now()/1000);
+ const insert=DB.sql.prepare('INSERT INTO relay_requests VALUES (?,?,?,?,?,?,NULL)');
+ for(let i=0;i<29;i++) insert.run(`pending-${i}`,'relay.health','{"component":"worker"}','a'.repeat(64),now,now+180);
+ const machine={'content-type':'application/json','x-mise-importer-token':token};
+ const requests=['123e4567-e89b-42d3-a456-426614174112','123e4567-e89b-42d3-a456-426614174113'].map((id,index)=>
+  rpc(env,'worker_request',{id,operation:'relay.health',arguments:{component:index?'relay':'worker'}}));
+ const admitted=(await Promise.all(requests)).map(r=>JSON.parse(r.body.result.content[0].text));
+ assert.equal(admitted.filter(value=>value.state==='pending').length,1);
+ assert.equal(admitted.filter(value=>value.error==='capacity').length,1);
+ const row=DB.sql.prepare('SELECT id,fingerprint FROM relay_requests WHERE id IN (?,?) AND result_json IS NULL')
+  .get('123e4567-e89b-42d3-a456-426614174112','123e4567-e89b-42d3-a456-426614174113');
+ const completions=await Promise.all(Array.from({length:10},(_,index)=>worker.fetch(
+  request('/api/worker/complete','POST',{id:row.id,fingerprint:row.fingerprint,result:{winner:index}},machine),env)));
+ assert.equal(completions.filter(response=>response.status===200).length,1);
+ assert.equal(completions.filter(response=>response.status===409).length,9);
+});
+
+test('worker burst fits one bounded poll and expiry restores admission capacity',async()=>{
+ const DB=database(),env={DB,OWNER_ID:'owner',IMPORTER_TOKEN:token};
+ const machine={'content-type':'application/json','x-mise-importer-token':token};
+ const ids=Array.from({length:30},(_,index)=>`123e4567-e89b-42d3-a456-${String(426614174200+index)}`);
+ for(const [index,id] of ids.entries()) {
+  const value=JSON.parse((await rpc(env,'worker_request',{id,operation:'relay.health',arguments:{component:index%2?'relay':'worker'}})).body.result.content[0].text);
+  assert.equal(value.state,'pending');
+ }
+ const over=JSON.parse((await rpc(env,'worker_request',{id:'123e4567-e89b-42d3-a456-426614174299',operation:'relay.health',arguments:{component:'worker'}})).body.result.content[0].text);
+ assert.equal(over.error,'capacity');
+ const poll=await worker.fetch(request('/api/worker/pending','GET',undefined,machine),env);
+ const items=(await poll.json()).items;
+ assert.equal(items.length,30);
+ DB.sql.prepare('UPDATE relay_requests SET expires_at=? WHERE id=?').run(Math.floor(Date.now()/1000)-1,ids[0]);
+ const recovered=JSON.parse((await rpc(env,'worker_request',{id:'123e4567-e89b-42d3-a456-426614174299',operation:'relay.health',arguments:{component:'worker'}})).body.result.content[0].text);
+ assert.equal(recovered.state,'pending');
+ const afterExpiry=await worker.fetch(request('/api/worker/pending','GET',undefined,machine),env);
+ assert.equal((await afterExpiry.json()).items.length,30);
 });

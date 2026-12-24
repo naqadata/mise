@@ -8,3 +8,10 @@ export const rateLimits = sqliteTable('rate_limits', {scope:text().primaryKey(),
 export const previewTokens = sqliteTable('preview_tokens', {
   id:text().primaryKey(), token_hash:text().notNull(), digest:text().notNull(), policy:text().notNull(), expires_at:integer().notNull(),
 });
+export const relayRequests = sqliteTable('relay_requests', {
+  id:text().primaryKey(), operation:text().notNull(), arguments_json:text().notNull(), fingerprint:text().notNull(),
+  created:integer().notNull(), expires_at:integer().notNull(), result_json:text(),
+}, t => [
+  index('relay_requests_expiry').on(t.expires_at,t.created,t.id),
+  check('relay_request_result',sql`(${t.result_json} IS NULL) OR (length(CAST(${t.result_json} AS BLOB)) <= 65536)`),
+]);

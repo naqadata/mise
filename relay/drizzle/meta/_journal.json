@@ -15,6 +15,13 @@
       "when": 1797968033919,
       "tag": "0001_fair_silver_surfer",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "6",
+      "when": 1798142507432,
+      "tag": "0002_lovely_masked_marvel",
+      "breakpoints": true
     }
   ]
 }
