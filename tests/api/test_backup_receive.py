@@ -38,8 +38,10 @@ def test_publish_verified_generation_read_only(tmp_path: Path) -> None:
     assert (published / "assets/synthetic.txt").stat().st_mode & 0o222 == 0
     with sqlite3.connect(published / snapshot / "database.sqlite3") as connection:
         assert connection.execute("SELECT id FROM receipts").fetchone() == ("synthetic",)
-    with pytest.raises(BackupError, match="already exists"):
-        publish(incoming, generations, snapshot)
+    # The sender may lose the READY acknowledgement after remote publication.
+    # An exact replay is acknowledged without replacing the immutable generation.
+    assert publish(incoming, generations, snapshot) == published
+    assert (published / "assets/synthetic.txt").read_text() == "synthetic asset"
 
 
 def test_damaged_bundle_is_not_published(tmp_path: Path) -> None:

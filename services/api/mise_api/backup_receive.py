@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import fcntl
+import hashlib
 import os
 import shutil
 import stat
@@ -38,14 +39,33 @@ def _copy_tree(source_fd: int, target: Path) -> None:
                 raise BackupError("incoming bundle contains a non-regular entry")
 
 
+def _bundle_digests(root: Path) -> dict[str, tuple[int, str]]:
+    result: dict[str, tuple[int, str]] = {}
+    for path in root.rglob("*"):
+        if path.is_symlink():
+            raise BackupError("bundle contains a symbolic link")
+        if path.is_dir():
+            continue
+        if not path.is_file():
+            raise BackupError("bundle contains a non-regular entry")
+        digest = hashlib.sha256()
+        size = 0
+        with path.open("rb") as stream:
+            for block in iter(lambda: stream.read(1024 * 1024), b""):
+                digest.update(block)
+                size += len(block)
+        result[path.relative_to(root).as_posix()] = (size, digest.hexdigest())
+    return result
+
+
 def publish(incoming: Path, generations: Path, snapshot_id: str) -> Path:
     if not SNAPSHOT_PATTERN.fullmatch(snapshot_id):
         raise BackupError("invalid snapshot identifier")
     if incoming.is_symlink() or generations.is_symlink() or not incoming.is_dir() or not generations.is_dir():
         raise BackupError("incoming and generation roots must be regular directories")
     target = generations / snapshot_id
-    if target.exists() or target.is_symlink():
-        raise BackupError("generation already exists")
+    if target.is_symlink() or (target.exists() and not target.is_dir()):
+        raise BackupError("existing generation is unsafe")
     incoming_fd = os.open(incoming, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
     try:
         bundle_fd = os.open(snapshot_id, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=incoming_fd)
@@ -69,15 +89,30 @@ def publish(incoming: Path, generations: Path, snapshot_id: str) -> Path:
         with tempfile.TemporaryDirectory(prefix="mise-verify-") as temporary:
             root = Path(temporary)
             verify_bundle(BackupConfig(root / "db" / "database", root / "data", stage), stage, snapshot_id)
-        if target.exists() or target.is_symlink():
-            raise BackupError("generation already exists")
+        if target.exists():
+            with tempfile.TemporaryDirectory(prefix="mise-verify-existing-") as temporary:
+                root = Path(temporary)
+                verify_bundle(BackupConfig(root / "db" / "database", root / "data", target), target, snapshot_id)
+            if _bundle_digests(stage) != _bundle_digests(target):
+                raise BackupError("generation already exists with different content")
+            return target
         for path in stage.rglob("*"):
             path.chmod(0o555 if path.is_dir() else 0o444)
         for path in sorted((p for p in stage.rglob("*") if p.is_dir()), key=lambda p: len(p.parts), reverse=True):
             _sync_directory(path)
         stage.chmod(0o555)
         _sync_directory(stage)
-        os.rename(stage, target)
+        try:
+            os.rename(stage, target)
+        except OSError:
+            if not target.exists():
+                raise
+            with tempfile.TemporaryDirectory(prefix="mise-verify-existing-") as temporary:
+                root = Path(temporary)
+                verify_bundle(BackupConfig(root / "db" / "database", root / "data", target), target, snapshot_id)
+            if _bundle_digests(stage) != _bundle_digests(target):
+                raise BackupError("generation already exists with different content")
+            return target
         _sync_directory(generations)
         return target
     finally:
