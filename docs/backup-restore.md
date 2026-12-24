@@ -33,6 +33,21 @@ docker compose -f compose.yaml -f compose.dev.yaml start api
 
 The CLI verifies snapshot checksums and both SQLite checks before replacement. It creates a restored SQLite file with the online backup API and atomically replaces the configured database path. The asset manifest is retained in the snapshot; the command does not recreate missing or changed media.
 
+## Persistent production guest SSH access
+
+On the owner management station, connect with the stable alias `ssh mise-prod`. The host-local SSH stanza uses the existing administrator identity at `~/.ssh/mise-prod/id_ed25519`, strict host-key checking, and `HostKeyAlias mise-prod` with the pin in `~/.ssh/mise-prod/known_hosts`. The verified ED25519 fingerprint is `SHA256:0eOgCyGrEIAua46OJKysF2E58gCkYYYjnbKat03i470`.
+
+The stanza's `ProxyCommand` runs the existing `~/.ssh/mise-prod/proxy-cortana` helper. That helper connects to Cortana through the existing authenticated SSH endpoint, reads the current `mise-prod` IPv4 address from Hyper-V KVP through Windows PowerShell, and relays TCP port 22 through Cortana's Windows network stack. It discovers the address for each connection, so a Default Switch address change does not require editing SSH configuration or the host-key pin. The relay uses no Windows portproxy, Hyper-V network change, public listener, or new credential.
+
+Check the effective alias and connection with:
+
+```sh
+ssh -G mise-prod | grep -E '^(hostname|user|identityfile|hostkeyalias|userknownhostsfile|proxycommand) '
+ssh mise-prod hostname
+```
+
+Keep the administrator private key and this workstation's relay helper outside the repository. If the alias fails, inspect the guest KVP address through the existing Cortana PowerShell route and check the named key and pin files; do not replace strict host-key checking with trust-on-first-use or disable it.
+
 ## Recovery objective and evidence
 
 The accepted M1 targets are RPO 24 hours and RTO 1 hour, subject to recovery validation. A recent receipt-bearing synthetic snapshot was created and verified, then restored through `just private-restore-snapshot`. The command stopped the API and importer, restored the snapshot and restarted them. SQLite integrity and foreign-key checks passed, and importer status returned to `ok`; the snapshot contained no recipes and one synthetic receipt. An earlier empty snapshot was copied from the same-host RAID and restored into isolated writable staging. These drills do not prove asset restoration, scheduled rsnapshot execution, clean-host recovery or measured RPO/RTO. The RAID remains on the same host and is vulnerable to complete host loss.
@@ -50,3 +65,13 @@ The sender holds a process-level lock under the staging directory for the comple
 Do not make the writable incoming area an rsnapshot source. Include only `/backups/mise-production/generations` in the existing RAID snapshot. Verify the exact rsnapshot dry-run destination before enabling the receiver schedule. A receiver failure currently exits nonzero and writes to the scheduled command's log; no delivered alert channel is configured. Until an existing operator alert destination is identified and tested, the alert-delivery acceptance criterion remains open.
 
 The sender plus local and remote verification code passed 20 focused tests. A live synthetic drill on 2026-12-24 transferred a SQLite receipt and asset through the dedicated guest SSH key, published it in an isolated directory on Malcolm's RAID, verified checksums and read-only modes, restored both into temporary directories, checked SQLite integrity, foreign keys, receipt and asset content, and removed the synthetic incoming and validation generation. This does not establish a scheduled backup, asset-bearing production restore, clean-guest restore, or RPO/RTO.
+
+## Live MISE-47 checkpoint, 2026-12-24
+
+The durable `mise-prod` SSH alias was verified through the existing Cortana Windows TCP relay at the guest's current Default Switch address. Its guest-address discovery runs for each connection, and its stable ED25519 pin matches the VM-console fingerprint above.
+
+The guarded manual deployment installed main revision `f1f04faf165ea987e3aef0dca0eae826eae8296e`. It preserved schema version 3, created snapshot `snapshot-20261224T050538641016Z-7e80e6bb895c` before activation, and that snapshot passed verification. The deployment status check reports API health `ok` and importer state `ok`.
+
+A one-off production sender run created and verified bundle `snapshot-20261224T051328775120Z-db385f5bd94a`, transferred it to Malcolm's incoming directory, then the receiver verified and atomically published it. A second receiver-side bundle verification passed; the generation is root-owned and read-only. Its asset inventory is empty. The failed first staging attempt created local snapshot `snapshot-20261224T051245931304Z-511deb7658d3`; that snapshot also passed verification and remains in guest retention. No live database or WAL files were copied.
+
+The sender and receiver were run manually. The guest has no backup transfer timer or persistent transfer environment; `/opt/mise/backup-transfer` is a root-owned stage created for this run. Malcolm has no MISE receiver timer or service. The sender programs were installed into the current release for this one-off drill; `scripts/deploy.py` now includes those programs in future release archives. Malcolm's rsnapshot configuration still has no source for `/backups/mise-production/generations`, so no RAID capture is claimed. No active Postfix, Exim, or Nullmailer service or delivered MISE operator alert path was found. The production generation has no asset bytes, so production asset restore is unverified. Scheduled backup, delivered alerts, clean-guest recovery, measured RPO/RTO, and recovery from complete Cortana host loss remain open; the same-host RAID does not cover that loss.

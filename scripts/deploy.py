@@ -26,6 +26,9 @@ RELEASE_PATHS = (
     "requirements.lock",
     "contracts/recipe-v1.schema.json",
     "contracts/submission-v1.schema.json",
+    "scripts/backup-transfer.sh",
+    "scripts/backup-transfer-run.sh",
+    "scripts/backup-transfer-lock.py",
     "compose.private.yaml",
     "compose.importer.yaml",
 )

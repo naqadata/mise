@@ -61,6 +61,14 @@ def test_host_alias_rejects_shell_metacharacters() -> None:
     deploy.validate_host("private-lan_01")
 
 
+def test_release_archive_includes_backup_sender_programs() -> None:
+    assert {
+        "scripts/backup-transfer.sh",
+        "scripts/backup-transfer-run.sh",
+        "scripts/backup-transfer-lock.py",
+    }.issubset(deploy.RELEASE_PATHS)
+
+
 def test_upload_uses_sha_only_in_remote_shell_and_copies_tar_first(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     calls: list[list[str]] = []
 
