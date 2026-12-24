@@ -25,7 +25,7 @@ async function mockApi(page: import('@playwright/test').Page, missing = false) {
   return errors;
 }
 
-test('opens recipe, preserves separate mobile tab positions, and returns through browser history', async ({ page }, testInfo) => {
+test('mobile recipe sections scroll with the page and preserve reading position across tabs', async ({ page }, testInfo) => {
   const errors = await mockApi(page);
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto('/');
@@ -38,14 +38,24 @@ test('opens recipe, preserves separate mobile tab positions, and returns through
 
   const ingredients = page.locator('.detail-ingredients .detail-mobile-panel');
   const instructions = page.locator('.detail-instructions .detail-mobile-panel');
-  await ingredients.evaluate(el => { el.scrollTop = 240; });
+  expect(await ingredients.evaluate(el => getComputedStyle(el).overflow)).toBe('visible');
+  await page.evaluate(() => window.scrollTo(0, 0));
+  await ingredients.hover({ position: { x: 8, y: 8 } });
+  await page.mouse.wheel(0, 420);
+  await expect.poll(() => page.evaluate(() => window.scrollY)).toBeGreaterThan(0);
+  const readingPosition = await page.evaluate(() => window.scrollY);
   await page.getByRole('tab', { name: 'Instructions' }).click();
   await expect(instructions).toBeVisible();
-  await instructions.evaluate(el => { el.scrollTop = 330; });
+  expect(await page.evaluate(() => window.scrollY)).toBe(readingPosition);
+  expect(await instructions.evaluate(el => getComputedStyle(el).overflow)).toBe('visible');
+  await instructions.hover({ position: { x: 8, y: 8 } });
+  await page.mouse.wheel(0, 420);
+  await expect.poll(() => page.evaluate(() => window.scrollY)).toBeGreaterThan(readingPosition);
+  const instructionPosition = await page.evaluate(() => window.scrollY);
   await page.getByRole('tab', { name: 'Ingredients' }).click();
-  await expect.poll(() => ingredients.evaluate(el => el.scrollTop)).toBe(240);
+  expect(await page.evaluate(() => window.scrollY)).toBe(instructionPosition);
   await page.getByRole('tab', { name: 'Instructions' }).click();
-  await expect.poll(() => instructions.evaluate(el => el.scrollTop)).toBe(330);
+  expect(await page.evaluate(() => window.scrollY)).toBe(instructionPosition);
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   await page.screenshot({ path: testInfo.outputPath('recipe-detail-mobile.png') });
   await page.goBack();

@@ -299,7 +299,7 @@ button:disabled { cursor: not-allowed; opacity: .5; }
   .detail-ingredients { position: static; }
   .detail-section.selected { display: block; }
   .detail-section > h2 { margin-top: 22px; }
-  .detail-mobile-panel { height: calc(100vh - 310px); min-height: 280px; max-height: 640px; overflow: auto; overscroll-behavior: contain; padding: 0 4px 20px 0; }
+  .detail-mobile-panel { height: auto; min-height: 0; max-height: none; overflow: visible; padding: 0 4px 20px 0; }
   .detail-back { margin: 18px 0; }
 }
 @media (max-width: 560px) { .import-card { padding: 20px 16px; } .intro { padding-top: 48px; } }
