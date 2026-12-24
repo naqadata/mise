@@ -7,6 +7,7 @@ from mise_api.backup_bundle import (
     create_bundle,
     preflight_capacity,
     prune_bundles,
+    retryable_bundles,
     set_bundle_state,
     verify_bundle,
 )
@@ -109,6 +110,24 @@ def test_pending_and_active_bundles_are_never_pruned(tmp_path: Path) -> None:
     assert removed == [ids[0]]
     assert (root / ids[1]).is_dir()
     assert (root / ids[2]).is_dir()
+
+
+def test_retry_recovers_active_bundle_and_returns_pending_oldest_first(tmp_path: Path) -> None:
+    config, first_id, destination = setup_snapshot(tmp_path)
+    create_bundle(config, first_id, destination)
+    set_bundle_state(destination, first_id, "active")
+    second_id = BackupManager(config).create().name
+    create_bundle(config, second_id, destination)
+    assert retryable_bundles(config, destination) == [first_id, second_id]
+    assert (destination / ".bundle-state" / f"{first_id}.state").read_text().strip() == "pending"
+
+
+def test_retry_refuses_to_send_a_damaged_pending_bundle(tmp_path: Path) -> None:
+    config, snapshot, destination = setup_snapshot(tmp_path)
+    bundle = create_bundle(config, snapshot, destination)
+    (bundle / "assets/synthetic/asset.txt").write_text("damaged")
+    with pytest.raises(BackupError, match="checksum mismatch"):
+        retryable_bundles(config, destination)
 
 
 def test_preflight_refuses_low_free_space_before_any_staging(tmp_path: Path) -> None:

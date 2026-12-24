@@ -38,8 +38,10 @@ def test_publish_verified_generation_read_only(tmp_path: Path) -> None:
     assert (published / "assets/synthetic.txt").stat().st_mode & 0o222 == 0
     with sqlite3.connect(published / snapshot / "database.sqlite3") as connection:
         assert connection.execute("SELECT id FROM receipts").fetchone() == ("synthetic",)
-    with pytest.raises(BackupError, match="already exists"):
-        publish(incoming, generations, snapshot)
+    # The sender may lose the READY acknowledgement after remote publication.
+    # An exact replay is acknowledged without replacing the immutable generation.
+    assert publish(incoming, generations, snapshot) == published
+    assert (published / "assets/synthetic.txt").read_text() == "synthetic asset"
 
 
 def test_damaged_bundle_is_not_published(tmp_path: Path) -> None:
@@ -48,6 +50,38 @@ def test_damaged_bundle_is_not_published(tmp_path: Path) -> None:
     with pytest.raises(BackupError, match="checksum mismatch"):
         publish(incoming, generations, snapshot)
     assert not list(generations.iterdir())
+
+
+def test_verified_replay_with_different_content_cannot_replace_generation(tmp_path: Path) -> None:
+    incoming, generations, snapshot = prepared(tmp_path)
+    published = publish(incoming, generations, snapshot)
+
+    alternate = tmp_path / "alternate"
+    database_dir = alternate / "db"
+    database_dir.mkdir(parents=True)
+    database = database_dir / "db.sqlite3"
+    with sqlite3.connect(database) as connection:
+        connection.execute("CREATE TABLE receipts(id TEXT)")
+        connection.execute("INSERT INTO receipts VALUES ('different-synthetic-receipt')")
+    data = alternate / "data"
+    data.mkdir()
+    (data / "synthetic.txt").write_text("different verified asset")
+    config = BackupConfig(database, data, alternate / "snapshots")
+    alternate_id = BackupManager(config).create().name
+    alternate_root = alternate / "bundle-root"
+    alternate_root.mkdir()
+    alternate_bundle = create_bundle(config, alternate_id, alternate_root)
+    (alternate_bundle / alternate_id).rename(alternate_bundle / snapshot)
+
+    replay = incoming / snapshot
+    shutil.rmtree(replay)
+    shutil.copytree(alternate_bundle, replay)
+    (replay / "READY").write_text(snapshot + "\n")
+    with pytest.raises(BackupError, match="already exists with different content"):
+        publish(incoming, generations, snapshot)
+    assert (published / "assets/synthetic.txt").read_text() == "synthetic asset"
+    with sqlite3.connect(published / snapshot / "database.sqlite3") as connection:
+        assert connection.execute("SELECT id FROM receipts").fetchone() == ("synthetic",)
 
 
 def test_incoming_symlink_is_not_published(tmp_path: Path) -> None:

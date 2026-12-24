@@ -139,6 +139,30 @@ def _bundle_state(root: Path, snapshot_id: str) -> str:
     return value if value in {"pending", "active", "transferred"} else "unknown"
 
 
+def retryable_bundles(config: BackupConfig, root: Path) -> list[str]:
+    """Recover interrupted transfers and return verified pending bundles oldest first."""
+    if root.is_symlink() or not root.is_dir():
+        raise BackupError("bundle retry root must be a regular directory")
+    descriptor = os.open(root / ".bundle-retention.lock", os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
+    try:
+        fcntl.flock(descriptor, fcntl.LOCK_EX)
+        candidates = sorted(
+            (path for path in root.iterdir()
+             if SNAPSHOT_PATTERN.fullmatch(path.name) and path.is_dir() and not path.is_symlink()),
+            key=lambda path: path.name,
+        )
+        for bundle in candidates:
+            if _bundle_state(root, bundle.name) == "active":
+                _set_bundle_state_unlocked(root, bundle.name, "pending")
+        pending = [bundle for bundle in candidates if _bundle_state(root, bundle.name) == "pending"]
+        for bundle in pending:
+            verify_bundle(config, bundle, bundle.name)
+        return [bundle.name for bundle in pending]
+    finally:
+        fcntl.flock(descriptor, fcntl.LOCK_UN)
+        os.close(descriptor)
+
+
 def prune_bundles(root: Path, *, keep: int, max_bytes: int) -> list[str]:
     """Prune only older transferred bundles; keep the last recoverable copy."""
     if keep < 1 or max_bytes < 1:
@@ -248,9 +272,9 @@ def create_bundle(
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("command", choices=("create", "verify", "set-state", "prune"))
-    parser.add_argument("snapshot")
-    parser.add_argument("destination", type=Path)
+    parser.add_argument("command", choices=("create", "verify", "set-state", "prune", "retry-pending"))
+    parser.add_argument("snapshot", nargs="?")
+    parser.add_argument("destination", nargs="?", type=Path)
     parser.add_argument("--keep", type=int, default=int(os.environ.get("MISE_BACKUP_BUNDLE_RETENTION", "2")))
     parser.add_argument("--max-bytes", type=int, default=int(os.environ.get("MISE_BACKUP_BUNDLE_MAX_BYTES", str(2 * 1024**3))))
     parser.add_argument("--reserve-bytes", type=int, default=int(os.environ.get("MISE_BACKUP_BUNDLE_RESERVE_BYTES", str(DEFAULT_RESERVE_BYTES))))
@@ -258,19 +282,32 @@ def main() -> int:
     args = parser.parse_args()
     try:
         config = BackupConfig.from_environment()
-        if args.command == "set-state":
+        if args.command == "retry-pending":
+            if not args.snapshot or args.destination or args.state:
+                parser.error("retry-pending requires only a destination")
+            for snapshot_id in retryable_bundles(config, Path(args.snapshot)):
+                print(snapshot_id)
+        elif args.command == "set-state":
+            if not args.snapshot or not args.destination:
+                parser.error("set-state requires a snapshot and destination")
             if not args.state:
                 parser.error("set-state requires a state")
             set_bundle_state(args.destination, args.snapshot, args.state)
         elif args.command == "prune":
+            if not args.snapshot or not args.destination:
+                parser.error("prune requires a snapshot and destination")
             print("removed=" + ",".join(prune_bundles(args.destination, keep=args.keep, max_bytes=args.max_bytes)))
         elif args.command == "create":
+            if not args.snapshot or not args.destination:
+                parser.error("create requires a snapshot and destination")
             if args.state:
                 set_bundle_state(args.destination, args.snapshot, args.state)
             else:
                 print(create_bundle(config, args.snapshot, args.destination, keep=args.keep,
                                     max_bytes=args.max_bytes, reserve_bytes=args.reserve_bytes))
         else:
+            if not args.snapshot or not args.destination:
+                parser.error("verify requires a snapshot and destination")
             verify_bundle(config, args.destination, args.snapshot)
             print("bundle verified")
     except (BackupError, OSError, ValueError) as error:
