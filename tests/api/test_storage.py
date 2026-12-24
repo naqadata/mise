@@ -64,6 +64,29 @@ def test_upgrade_existing_version_zero_preserves_data(tmp_path: Path) -> None:
         assert db.execute("PRAGMA user_version").fetchone() == (SCHEMA_VERSION,)
 
 
+def test_migration_four_backfills_search_terms_for_existing_recipes(tmp_path: Path) -> None:
+    path = tmp_path / "db.sqlite3"
+    store = RecipeStore(path)
+    store.initialize()
+    payload = fixture()
+    payload["recipe"]["title"] = "MigrationBackfillToken Soup"
+    payload["recipe"]["category"] = "Dinner"
+    identity = store.create(payload)
+
+    with sqlite3.connect(path) as db:
+        db.execute("DROP INDEX recipe_metadata_total_time")
+        db.execute("DROP TABLE recipe_search_terms")
+        db.execute("ALTER TABLE recipe_metadata DROP COLUMN category_label")
+        db.execute("ALTER TABLE recipe_metadata DROP COLUMN total_time_seconds")
+        db.execute("PRAGMA user_version=3")
+
+    store.initialize()
+    with sqlite3.connect(path) as db:
+        assert db.execute("SELECT category_label FROM recipe_metadata WHERE recipe_id=?", (identity,)).fetchone()[0] == "Dinner"
+        terms = {row[0] for row in db.execute("SELECT term FROM recipe_search_terms WHERE recipe_id=?", (identity,))}
+        assert {"migrationbackfilltoken", "soup"} <= terms
+
+
 def test_operation_lock_wait_is_bounded(tmp_path: Path) -> None:
     path = tmp_path / "db.sqlite3"
     with operation_lock(path), pytest.raises(BackupError, match="timed out"), operation_lock(path, timeout=0.01):

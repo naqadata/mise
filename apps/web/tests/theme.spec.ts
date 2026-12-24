@@ -26,6 +26,7 @@ for (const scheme of ['light', 'dark'] as const) {
         return route.abort();
       }
       if (url.pathname === '/api/health') return route.fulfill({ json: { service: 'mise-api', status: 'ok' } });
+      if (url.pathname === '/api/recipes/search') return route.fulfill({ json: { items: [], categoryIdentities: {}, total: 0, allTotal: 0, categories: [], tags: [] } });
       if (request.resourceType() === 'font') fonts.push(url.pathname);
       return route.continue();
     });

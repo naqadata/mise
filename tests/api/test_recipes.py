@@ -111,6 +111,86 @@ def test_recipe_list_exposes_backend_normalized_category_identity_without_changi
     ]
 
 
+def searchable_payload(title: str, category: str, tag: str, ingredient: str, step: str, total_seconds: int | None) -> dict:
+    document = payload()
+    recipe = document['recipe']
+    recipe.update(title=title, category=category, tags=[tag], description='Synthetic test recipe')
+    recipe['ingredientGroups'][0]['items'][0]['name'] = ingredient
+    recipe['instructionGroups'][0]['steps'][0]['text'] = step
+    if total_seconds is None:
+        recipe.pop('times', None)
+    else:
+        recipe['times'] = {'total': {'display': f'{total_seconds // 60} minutes', 'minSeconds': total_seconds, 'maxSeconds': total_seconds}}
+    return document
+
+
+def test_sqlite_search_multi_term_ranking_filters_sorting_pagination_and_favorites(api: TestClient) -> None:
+    documents = [
+        searchable_payload('Tomato basil soup', 'Dinner', 'weeknight', 'tomato', 'finish with basil', 1800),
+        searchable_payload('Basil beans', '  ＤＩＮＮＥＲ   ', 'quick', 'white beans', 'add tomato before serving', 3600),
+        searchable_payload('Tomato toast', 'Lunch', 'quick', 'bread', 'toast until crisp', None),
+    ]
+    ids = [api.post('/api/recipes', json=document, headers=ORIGIN).headers['location'].rsplit('/', 1)[-1] for document in documents]
+
+    response = api.post('/api/recipes/search', json={'query': 'TOMATO BASIL', 'sort': 'relevance'}, headers=ORIGIN)
+    assert response.status_code == 200
+    assert [item['id'] for item in response.json()['items']] == ids[:2]
+    assert response.json()['total'] == 2
+    assert response.json()['allTotal'] == 3
+    assert response.json()['categoryIdentities'][ids[0]] == 'dinner'
+    assert response.json()['categories'][0] == {'identity': 'dinner', 'label': 'Dinner', 'count': 2}
+    assert response.json()['items'][1]['payload']['recipe']['category'] == '  ＤＩＮＮＥＲ   '
+
+    combined = api.post('/api/recipes/search', json={
+        'category': ' dinner ', 'tag': 'WEEKNIGHT', 'max_total_seconds': 2400, 'sort': 'name',
+    }, headers=ORIGIN).json()
+    assert [item['id'] for item in combined['items']] == [ids[0]]
+    assert combined['total'] == 1 and combined['allTotal'] == 3
+    searched_and_filtered = api.post('/api/recipes/search', json={'query': 'TOMATO', 'category': 'dinner'}, headers=ORIGIN).json()
+    assert searched_and_filtered['total'] == 2 and searched_and_filtered['allTotal'] == 3
+
+    favorite = api.post('/api/recipes/search', json={'favorites_only': True, 'favorite_ids': [ids[1]]}, headers=ORIGIN).json()
+    assert [item['id'] for item in favorite['items']] == [ids[1]]
+
+    by_time = api.post('/api/recipes/search', json={'sort': 'time'}, headers=ORIGIN).json()['items']
+    assert [item['id'] for item in by_time] == [ids[0], ids[1], ids[2]]
+    limited = api.post('/api/recipes/search', json={'limit': 1, 'offset': 1}, headers=ORIGIN).json()
+    assert limited['total'] == 3 and len(limited['items']) == 1 and limited['items'][0]['id'] == ids[0]
+    assert api.post('/api/recipes/search', json={'query': 'tomato basil absent'}, headers=ORIGIN).json()['total'] == 0
+    assert api.post('/api/recipes/search', json={'sort': 'unsupported'}, headers=ORIGIN).status_code == 422
+
+
+def test_sqlite_search_paginates_beyond_the_old_library_limit(api: TestClient) -> None:
+    for index in range(101):
+        response = api.post('/api/recipes', json=searchable_payload(f'Synthetic result {index:03}', 'Dinner', 'test', 'beans', 'stir gently', 600), headers=ORIGIN)
+        assert response.status_code == 201
+
+    first = api.post('/api/recipes/search', json={'limit': 100}, headers=ORIGIN).json()
+    second = api.post('/api/recipes/search', json={'limit': 100, 'offset': 100}, headers=ORIGIN).json()
+    assert first['total'] == 101 and len(first['items']) == 100
+    assert len(second['items']) == 1
+    assert first['items'][0]['payload']['recipe']['title'] == 'Synthetic result 000'
+    assert second['items'][0]['payload']['recipe']['title'] == 'Synthetic result 100'
+
+
+def test_search_index_stays_current_after_recipe_update_and_delete(api: TestClient) -> None:
+    document = searchable_payload('Searchable Original', 'Dinner', 'test', 'originalingredient', 'originalinstruction', 600)
+    created = api.post('/api/recipes', json=document, headers=ORIGIN)
+    assert created.status_code == 201
+    recipe_url = created.headers['location']
+    assert api.post('/api/recipes/search', json={'query': 'originalingredient'}, headers=ORIGIN).json()['total'] == 1
+
+    updated = searchable_payload('Searchable Revised', 'Dinner', 'test', 'revisedingredient', 'revisedinstruction', 900)
+    response = api.put(recipe_url, json=updated, headers={**ORIGIN, 'if-match': '"1"'})
+    assert response.status_code == 204
+    assert api.post('/api/recipes/search', json={'query': 'originalingredient'}, headers=ORIGIN).json()['total'] == 0
+    assert api.post('/api/recipes/search', json={'query': 'revisedingredient'}, headers=ORIGIN).json()['total'] == 1
+
+    deleted = api.delete(recipe_url, headers={**ORIGIN, 'if-match': '"2"'})
+    assert deleted.status_code == 204
+    assert api.post('/api/recipes/search', json={'query': 'revisedingredient'}, headers=ORIGIN).json()['total'] == 0
+
+
 def test_concurrent_updates_only_one_succeeds(api: TestClient) -> None:
     url = api.post('/api/recipes', json=payload(), headers=ORIGIN).headers['location']
     def update(_):
