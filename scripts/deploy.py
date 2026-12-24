@@ -131,6 +131,7 @@ def deploy(host: str, explicit: str | None) -> None:
                     "scripts/private-release-remote.sh",
                     "scripts/private-deploy.sh",
                     "scripts/private-firewall.sh",
+                    "scripts/refresh-prod-address.py",
                     "scripts/check-private-config.py",
                 ],
                 stdout=output,

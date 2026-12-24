@@ -1,0 +1,20 @@
+[Unit]
+Description=Refresh the Mise guest address and listener after network startup
+Wants=network-online.target
+After=network-online.target docker.service
+Requires=docker.service
+PartOf=docker.service
+
+[Service]
+Type=oneshot
+User=root
+Environment=MISE_CONFIG_FILE=/opt/mise/private.env
+ExecStart=/usr/bin/python3 /opt/mise/deploy-tools/current/scripts/refresh-prod-address.py
+RemainAfterExit=yes
+NoNewPrivileges=yes
+ProtectSystem=strict
+ReadWritePaths=/opt/mise
+PrivateTmp=yes
+
+[Install]
+WantedBy=multi-user.target

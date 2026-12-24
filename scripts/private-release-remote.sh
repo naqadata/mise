@@ -8,7 +8,7 @@ STATE="$DEPLOY_ROOT/deployment-state"
 OPS_ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd -P)
 REVISION=${2:-}
 case "${1:-}" in
-  deploy|rollback) ;;
+  deploy|rollback|refresh) ;;
   status) action=status ;;
   *) echo 'usage: private-release-remote.sh deploy SHA|status|rollback' >&2; exit 2 ;;
 esac
@@ -143,11 +143,30 @@ if [ "$action" != status ]; then
   trap 'rmdir "$DEPLOY_ROOT/deploy.lock" 2>/dev/null || true' EXIT
 fi
 
+if [ "$action" = refresh ]; then
+  [ -L "$DEPLOY_ROOT/current" ] && [ -d "$DEPLOY_ROOT/current" ] || {
+    echo 'No managed release is installed; cannot safely refresh listener' >&2; exit 1;
+  }
+  image=$(docker inspect --format '{{.Config.Image}}' "${MISE_PROJECT_NAME}-api-1")
+  printf '%s' "$image" | grep -Eq '^mise:[0-9a-f]{40,64}$' || {
+    echo 'Running API image is not an immutable Mise revision; refusing refresh' >&2; exit 1;
+  }
+  MISE_CONFIG_FILE="$CONFIG_FILE" python3 "$OPS_ROOT/scripts/refresh-prod-address.py" --apply
+  set -a
+  . "$CONFIG_FILE"
+  set +a
+  release=$(basename "$(readlink "$DEPLOY_ROOT/current")")
+  run_operator "$DEPLOY_ROOT/current" update "$image"
+  health_check "$release" || { echo 'listener refresh health check failed' >&2; exit 1; }
+  printf 'refreshed_revision=%s\nimage=%s\n' "$release" "$image"
+  exit 0
+fi
+
 if [ "$action" = status ]; then
   [ -n "$current" ] || { echo 'No managed release has been deployed yet' >&2; exit 1; }
   runner=$(basename "$(readlink "$DEPLOY_ROOT/current")")
-  image=$(docker inspect --format '{{.Config.Image}}' mise-api-1)
-  running_revision=$(docker inspect --format '{{index .Config.Labels "org.opencontainers.image.revision"}}' mise-api-1)
+  image=$(docker inspect --format '{{.Config.Image}}' "${MISE_PROJECT_NAME}-api-1")
+  running_revision=$(docker inspect --format '{{index .Config.Labels "org.opencontainers.image.revision"}}' "${MISE_PROJECT_NAME}-api-1")
   printf 'managed_revision=%s\nprevious_revision=%s\ncurrent_image=%s\nprevious_image=%s\nrunning_image=%s\nrunning_revision=%s\n' \
     "$current" "${previous:-none}" "$current_image" "${previous_image:-none}" "$image" "${running_revision:-unknown}"
   health_check "$runner" || { echo 'deployment health check failed' >&2; exit 1; }
@@ -163,7 +182,7 @@ if [ "$action" = deploy ]; then
   test -d "$DEPLOY_ROOT/releases/$REVISION" || { echo 'staged release not found' >&2; exit 1; }
   release=$REVISION
   image="mise:$release"
-  old_image=$(docker inspect --format '{{.Config.Image}}' mise-api-1)
+  old_image=$(docker inspect --format '{{.Config.Image}}' "${MISE_PROJECT_NAME}-api-1")
   if [ -n "$current" ] && [ "$old_image" = "$current_image" ]; then
     old_id=$current
     old_schema=$current_schema
@@ -173,7 +192,7 @@ if [ "$action" = deploy ]; then
   fi
   docker build --file "$DEPLOY_ROOT/releases/$release/deploy/Dockerfile" \
     --label "org.opencontainers.image.revision=$release" --tag "$image" "$DEPLOY_ROOT/releases/$release"
-  if [ -e "$DEPLOY_ROOT/current" ]; then snapshot_root="$DEPLOY_ROOT/current"; else snapshot_root="$DEPLOY_ROOT"; fi
+  if [ -e "$DEPLOY_ROOT/current" ]; then snapshot_root="$DEPLOY_ROOT/current"; else snapshot_root="$DEPLOY_ROOT/releases/$release"; fi
   run_operator "$snapshot_root" snapshot
 else
   [ -n "$previous" ] && [ -n "$previous_image" ] && [ -n "$previous_schema" ] || { echo 'No previous image is recorded' >&2; exit 1; }

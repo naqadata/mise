@@ -6,6 +6,7 @@ import os
 import shutil
 import socket
 import subprocess
+import sys
 import threading
 from pathlib import Path
 
@@ -55,7 +56,7 @@ def fake_commands(root: Path, *, fail_build: bool = False, fail_update: bool = F
     docker = root / "bin/docker"
     docker.parent.mkdir(parents=True, exist_ok=True)
     docker.write_text(
-        "#!/bin/sh\nprintf 'docker %s\\n' \"$*\" >> \"$MISE_TEST_LOG\"\n"
+        "#!/bin/sh\nprintf 'env=%s docker %s\\n' \"${MISE_IMAGE:-}\" \"$*\" >> \"$MISE_TEST_LOG\"\n"
         + ("[ \"$1\" != build ] || exit 31\n" if fail_build else "")
         + ("case \"$*\" in *'up -d --no-build'*) exit 32;; esac\n" if fail_update else "")
         + "case \"$*\" in *'up -d --no-build'*) printf '%s' \"$MISE_IMAGE\" > \"$MISE_TEST_LOG.image\";; esac\n"
@@ -132,10 +133,76 @@ def test_first_managed_deploy_builds_snapshots_checks_health_and_records_release
     assert "previous_image=mise:review-synthetic" in state
     assert (tmp_path / "current").resolve() == tmp_path / "releases" / sha
     calls = log.read_text()
+    assert "docker inspect --format {{.Config.Image}} mise-test-api-1" in calls
     assert "docker build" in calls
     assert "run --rm --no-deps api python -m mise_api.backup create" in calls
+    assert f"-f {tmp_path / 'releases' / sha}/compose.private.yaml" in calls
     assert "docker compose" in calls and " up -d --no-build" in calls
     assert "exec -T importer python -m mise_api.importer status" in calls
+
+
+def test_refresh_reapplies_listener_with_runtime_image_under_deployment_lock(tmp_path: Path) -> None:
+    sha = "c" * 40
+    port = _free_port()
+    conf = config(tmp_path, port)
+    fake_commands(tmp_path)
+    release(tmp_path, sha, 3)
+    (tmp_path / "scripts").mkdir()
+    for filename in ("private-deploy.sh", "private-firewall.sh", "check-private-config.py", "refresh-prod-address.py"):
+        shutil.copy(ROOT / "scripts" / filename, tmp_path / "scripts" / filename)
+    shutil.copy(ROOT / "compose.private.yaml", tmp_path / "compose.private.yaml")
+    shutil.copy(ROOT / "compose.importer.yaml", tmp_path / "compose.importer.yaml")
+    (tmp_path / "scripts/private-firewall.sh").write_text("exit 0\n", encoding="utf-8")
+    python = tmp_path / "bin/python3"
+    python.write_text(
+        "#!/bin/sh\n"
+        'case "$1" in\n'
+        '  */refresh-prod-address.py)\n'
+        '    test -d "$MISE_DEPLOY_ROOT/deploy.lock" || exit 40\n'
+        '    sed "s/^MISE_BIND_ADDRESS=.*/MISE_BIND_ADDRESS=127.0.0.2/" "$MISE_CONFIG_FILE" > "$MISE_CONFIG_FILE.next"\n'
+        '    mv "$MISE_CONFIG_FILE.next" "$MISE_CONFIG_FILE"\n'
+        '    printf "locked\\n" > "$MISE_DEPLOY_ROOT/refresh-lock-check"\n'
+        '    exit 0;;\n'
+        '  -)\n'
+        '    test "$MISE_BIND_ADDRESS" = "127.0.0.2" || exit 41\n'
+        '    printf "127.0.0.2\\n" > "$MISE_DEPLOY_ROOT/health-bind-address"\n'
+        '    exit 0;;\n'
+        f'esac\nexec "{sys.executable}" "$@"\n',
+        encoding="utf-8",
+    )
+    python.chmod(0o755)
+    (tmp_path / "current").symlink_to(f"releases/{sha}")
+    (tmp_path / "deployment-state").write_text(
+        f"current={sha}\nprevious=\ncurrent_image=mise:{sha}\nprevious_image=\ncurrent_schema=3\nprevious_schema=\n"
+    )
+    (tmp_path / "commands.log.image").write_text(f"mise:{sha}\n")
+    log = tmp_path / "commands.log"
+    result = subprocess.run(["sh", str(REMOTE_RUNNER), "refresh"], env=env(tmp_path, conf, log),
+                            text=True, capture_output=True, check=False)
+    assert result.returncode == 0, result.stderr
+    assert f"refreshed_revision={sha}" in result.stdout
+    calls = log.read_text()
+    assert "docker inspect --format {{.Config.Image}} mise-test-api-1" in calls
+    assert (tmp_path / "deployment-state").read_text().startswith(f"current={sha}\n")
+    assert f"env=mise:{sha} docker compose" in calls
+    assert "docker build" not in calls
+    assert " up -d --no-build" in calls
+    assert not (tmp_path / "deploy.lock").exists()
+    assert (tmp_path / "refresh-lock-check").read_text() == "locked\n"
+    assert "MISE_BIND_ADDRESS=127.0.0.2\n" in conf.read_text()
+    assert (tmp_path / "health-bind-address").read_text() == "127.0.0.2\n"
+
+
+def test_refresh_respects_an_active_deployment_lock(tmp_path: Path) -> None:
+    conf = config(tmp_path, _free_port())
+    fake_commands(tmp_path)
+    (tmp_path / "deploy.lock").mkdir()
+    log = tmp_path / "commands.log"
+    result = subprocess.run(["sh", str(REMOTE_RUNNER), "refresh"], env=env(tmp_path, conf, log),
+                            text=True, capture_output=True, check=False)
+    assert result.returncode != 0
+    assert "Another Mise deployment is in progress" in result.stderr
+    assert not log.exists()
 
 
 def test_build_failure_leaves_running_release_and_state_untouched(tmp_path: Path) -> None:

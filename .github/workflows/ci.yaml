@@ -68,3 +68,14 @@ jobs:
           if [ -n "$GITHUB_WORKSPACE" ] && [ -d "$GITHUB_WORKSPACE" ]; then
             find "$GITHUB_WORKSPACE" -mindepth 1 -maxdepth 1 -exec rm -rf -- {} +
           fi
+
+  guest-listener-regression:
+    name: guest listener ownership
+    runs-on: windows-latest
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v7
+
+      - name: Verify ownership and invalid-guest cleanup
+        shell: pwsh
+        run: ./tests/test-portproxy-collision.ps1 -ScriptSource (Get-Content -Raw scripts/refresh-mise-prod-portproxy.ps1)
