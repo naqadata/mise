@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import re
+import subprocess
 import time
 import urllib.error
 import urllib.request
@@ -45,7 +46,15 @@ def main() -> int:
             return 0
         except (OSError, urllib.error.URLError):
             if time.monotonic() >= deadline:
-                raise SystemExit("Compose smoke timed out waiting for health and UI")
+                result = subprocess.run(
+                    ["docker", "compose", "-f", "compose.yaml", "-f", "compose.dev.yaml", "logs", "--tail", "80", "api"],
+                    cwd=ROOT,
+                    capture_output=True,
+                    text=True,
+                    check=False,
+                )
+                details = result.stdout.strip() or result.stderr.strip() or "API container logs unavailable"
+                raise SystemExit(f"Compose smoke timed out waiting for health and UI. API logs:\n{details}")
             time.sleep(0.25)
 
 

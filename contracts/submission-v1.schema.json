@@ -749,6 +749,151 @@
       ]
     },
     "payload": {
+      "oneOf": [
+        {
+          "$ref": "#/$defs/payloadV1"
+        },
+        {
+          "$ref": "#/$defs/payloadV2"
+        }
+      ]
+    },
+    "recipeV2": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200,
+          "pattern": "\\S"
+        },
+        "description": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4000,
+          "pattern": "\\S"
+        },
+        "yield": {
+          "$ref": "#/$defs/yieldV2"
+        },
+        "times": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "prep": {
+              "$ref": "#/$defs/durationV2"
+            },
+            "cook": {
+              "$ref": "#/$defs/durationV2"
+            },
+            "rest": {
+              "$ref": "#/$defs/durationV2"
+            },
+            "total": {
+              "$ref": "#/$defs/durationV2"
+            },
+            "other": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "label": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 100,
+                    "pattern": "\\S"
+                  },
+                  "duration": {
+                    "$ref": "#/$defs/durationV2"
+                  }
+                },
+                "required": [
+                  "label",
+                  "duration"
+                ]
+              },
+              "minItems": 0,
+              "maxItems": 20
+            }
+          },
+          "required": []
+        },
+        "equipment": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 300,
+            "pattern": "\\S"
+          },
+          "minItems": 0,
+          "maxItems": 100
+        },
+        "ingredientGroups": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ingredientGroupV2"
+          },
+          "minItems": 1,
+          "maxItems": 30
+        },
+        "instructionGroups": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/stepGroupV2"
+          },
+          "minItems": 1,
+          "maxItems": 30
+        },
+        "notes": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/noteV2"
+          },
+          "minItems": 0,
+          "maxItems": 100
+        },
+        "tags": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 80,
+            "pattern": "\\S"
+          },
+          "minItems": 0,
+          "maxItems": 50
+        },
+        "category": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100,
+          "pattern": "\\S"
+        },
+        "cuisine": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100,
+          "pattern": "\\S"
+        },
+        "photos": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/photoV2"
+          },
+          "minItems": 0,
+          "maxItems": 20
+        }
+      },
+      "required": [
+        "title",
+        "ingredientGroups",
+        "instructionGroups"
+      ]
+    },
+    "payloadV1": {
       "type": "object",
       "additionalProperties": false,
       "properties": {
@@ -766,6 +911,731 @@
         "schemaVersion",
         "recipe",
         "provenance"
+      ]
+    },
+    "payloadV2": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "schemaVersion": {
+          "const": 2
+        },
+        "recipe": {
+          "$ref": "#/$defs/recipeV2"
+        },
+        "provenance": {
+          "$ref": "#/$defs/provenanceV2"
+        }
+      },
+      "required": [
+        "schemaVersion",
+        "recipe",
+        "provenance"
+      ]
+    },
+    "stepV2": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/idV2"
+        },
+        "text": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4000,
+          "pattern": "\\S"
+        },
+        "ingredientIds": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/idV2"
+          },
+          "minItems": 0,
+          "maxItems": 200
+        },
+        "duration": {
+          "$ref": "#/$defs/durationV2"
+        },
+        "temperatures": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/temperatureV2"
+          },
+          "minItems": 0,
+          "maxItems": 20
+        },
+        "content": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 200,
+          "items": {
+            "oneOf": [
+              {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "kind": {
+                    "const": "text"
+                  },
+                  "text": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 4000
+                  }
+                },
+                "required": [
+                  "kind",
+                  "text"
+                ]
+              },
+              {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "kind": {
+                    "const": "ingredient_quantity"
+                  },
+                  "id": {
+                    "$ref": "#/$defs/idV2"
+                  },
+                  "ingredientId": {
+                    "$ref": "#/$defs/idV2"
+                  },
+                  "original": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 500,
+                    "pattern": "\\S"
+                  },
+                  "quantity": {
+                    "oneOf": [
+                      {
+                        "type": "object",
+                        "additionalProperties": false,
+                        "properties": {
+                          "kind": {
+                            "const": "full"
+                          }
+                        },
+                        "required": [
+                          "kind"
+                        ]
+                      },
+                      {
+                        "type": "object",
+                        "additionalProperties": false,
+                        "properties": {
+                          "kind": {
+                            "const": "fraction"
+                          },
+                          "value": {
+                            "$ref": "#/$defs/rationalV2"
+                          }
+                        },
+                        "required": [
+                          "kind",
+                          "value"
+                        ]
+                      }
+                    ]
+                  }
+                },
+                "required": [
+                  "kind",
+                  "id",
+                  "ingredientId",
+                  "original",
+                  "quantity"
+                ]
+              }
+            ]
+          }
+        },
+        "timerSuggestions": {
+          "type": "array",
+          "maxItems": 10,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "id": {
+                "$ref": "#/$defs/idV2"
+              },
+              "label": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 120,
+                "pattern": "\\S"
+              },
+              "seconds": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 604800
+              }
+            },
+            "required": [
+              "id",
+              "label",
+              "seconds"
+            ]
+          }
+        }
+      },
+      "required": [
+        "id",
+        "text"
+      ]
+    },
+    "stepGroupV2": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200,
+          "pattern": "\\S"
+        },
+        "steps": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/stepV2"
+          },
+          "minItems": 1,
+          "maxItems": 200
+        }
+      },
+      "required": [
+        "steps"
+      ]
+    },
+    "idV2": {
+      "type": "string",
+      "pattern": "^[a-zA-Z0-9_-]{1,64}$"
+    },
+    "rationalV2": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "n": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 1000000000
+        },
+        "d": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 1000000000
+        }
+      },
+      "required": [
+        "n",
+        "d"
+      ]
+    },
+    "quantityV2": {
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "kind": {
+              "const": "exact"
+            },
+            "value": {
+              "$ref": "#/$defs/rationalV2"
+            }
+          },
+          "required": [
+            "kind",
+            "value"
+          ]
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "kind": {
+              "const": "range"
+            },
+            "min": {
+              "$ref": "#/$defs/rationalV2"
+            },
+            "max": {
+              "$ref": "#/$defs/rationalV2"
+            }
+          },
+          "required": [
+            "kind",
+            "min",
+            "max"
+          ]
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "kind": {
+              "const": "qualitative"
+            },
+            "text": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 200,
+              "pattern": "\\S"
+            }
+          },
+          "required": [
+            "kind",
+            "text"
+          ]
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "kind": {
+              "const": "unspecified"
+            }
+          },
+          "required": [
+            "kind"
+          ]
+        }
+      ]
+    },
+    "unitV2": {
+      "enum": [
+        "g",
+        "kg",
+        "mg",
+        "oz_mass",
+        "lb",
+        "ml",
+        "l",
+        "tsp_us",
+        "tbsp_us",
+        "cup_us",
+        "fl_oz_us",
+        "pt_us",
+        "qt_us",
+        "gal_us",
+        "count",
+        "clove",
+        "leaf",
+        "can",
+        "package",
+        "slice",
+        "stick",
+        "pinch",
+        "dash",
+        "serving",
+        "portion",
+        "item",
+        "loaf",
+        "batch",
+        "other"
+      ]
+    },
+    "measurementV2": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "quantity": {
+          "$ref": "#/$defs/quantityV2"
+        },
+        "unit": {
+          "$ref": "#/$defs/unitV2"
+        },
+        "unitText": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80,
+          "pattern": "\\S"
+        },
+        "approximate": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "quantity",
+        "approximate"
+      ],
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "quantity": {
+                "properties": {
+                  "kind": {
+                    "enum": [
+                      "exact",
+                      "range"
+                    ]
+                  }
+                },
+                "required": [
+                  "kind"
+                ]
+              }
+            },
+            "required": [
+              "quantity"
+            ]
+          },
+          "then": {
+            "required": [
+              "unit"
+            ]
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "unit": {
+                "const": "other"
+              }
+            },
+            "required": [
+              "unit"
+            ]
+          },
+          "then": {
+            "required": [
+              "unitText"
+            ]
+          },
+          "else": {
+            "not": {
+              "required": [
+                "unitText"
+              ]
+            }
+          }
+        }
+      ]
+    },
+    "packageSizeV2": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "measurement": {
+          "$ref": "#/$defs/measurementV2"
+        },
+        "display": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200,
+          "pattern": "\\S"
+        }
+      },
+      "required": [
+        "measurement",
+        "display"
+      ]
+    },
+    "alternativeV2": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200,
+          "pattern": "\\S"
+        },
+        "display": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 500,
+          "pattern": "\\S"
+        },
+        "measurement": {
+          "$ref": "#/$defs/measurementV2"
+        },
+        "note": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 1000,
+          "pattern": "\\S"
+        }
+      },
+      "required": [
+        "name",
+        "display"
+      ]
+    },
+    "ingredientV2": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/idV2"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200,
+          "pattern": "\\S"
+        },
+        "display": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 500,
+          "pattern": "\\S"
+        },
+        "measurement": {
+          "$ref": "#/$defs/measurementV2"
+        },
+        "preparation": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 500,
+          "pattern": "\\S"
+        },
+        "optional": {
+          "type": "boolean"
+        },
+        "packageSize": {
+          "$ref": "#/$defs/packageSizeV2"
+        },
+        "substitutions": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/alternativeV2"
+          },
+          "minItems": 0,
+          "maxItems": 20
+        },
+        "originalDisplay": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 500,
+          "pattern": "\\S"
+        },
+        "conversionNote": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 500,
+          "pattern": "\\S"
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "display",
+        "measurement",
+        "optional"
+      ],
+      "dependentRequired": {
+        "originalDisplay": [
+          "conversionNote"
+        ],
+        "conversionNote": [
+          "originalDisplay"
+        ]
+      }
+    },
+    "ingredientGroupV2": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200,
+          "pattern": "\\S"
+        },
+        "items": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ingredientV2"
+          },
+          "minItems": 1,
+          "maxItems": 200
+        }
+      },
+      "required": [
+        "items"
+      ]
+    },
+    "durationV2": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "display": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200,
+          "pattern": "\\S"
+        },
+        "minSeconds": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 31536000
+        },
+        "maxSeconds": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 31536000
+        }
+      },
+      "required": [
+        "display"
+      ],
+      "dependentRequired": {
+        "maxSeconds": [
+          "minSeconds"
+        ]
+      }
+    },
+    "temperatureV2": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "display": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200,
+          "pattern": "\\S"
+        },
+        "scale": {
+          "enum": [
+            "C",
+            "F"
+          ]
+        },
+        "kind": {
+          "enum": [
+            "oven",
+            "grill",
+            "oil",
+            "internal",
+            "water",
+            "other"
+          ]
+        },
+        "min": {
+          "type": "number",
+          "minimum": -500,
+          "maximum": 2000
+        },
+        "max": {
+          "type": "number",
+          "minimum": -500,
+          "maximum": 2000
+        }
+      },
+      "required": [
+        "display",
+        "scale",
+        "kind",
+        "min"
+      ]
+    },
+    "noteV2": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "kind": {
+          "enum": [
+            "tip",
+            "storage",
+            "variation",
+            "substitution",
+            "other"
+          ]
+        },
+        "text": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4000,
+          "pattern": "\\S"
+        }
+      },
+      "required": [
+        "kind",
+        "text"
+      ]
+    },
+    "yieldV2": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "display": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200,
+          "pattern": "\\S"
+        },
+        "measurement": {
+          "$ref": "#/$defs/measurementV2"
+        }
+      },
+      "required": [
+        "display"
+      ]
+    },
+    "photoV2": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "kind": {
+          "enum": [
+            "asset_id",
+            "external_url"
+          ]
+        },
+        "reference": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 2048,
+          "pattern": "\\S"
+        },
+        "caption": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 500,
+          "pattern": "\\S"
+        }
+      },
+      "required": [
+        "kind",
+        "reference"
+      ]
+    },
+    "provenanceV2": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "source": {
+          "enum": [
+            "chatgpt",
+            "manual",
+            "schema_org",
+            "other"
+          ]
+        },
+        "sourceUrl": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 2048,
+          "pattern": "\\S"
+        },
+        "sourceTitle": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200,
+          "pattern": "\\S"
+        },
+        "extractedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "source"
       ]
     }
   }

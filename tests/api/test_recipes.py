@@ -62,6 +62,21 @@ def test_crud_roundtrip_conflicts_and_receipts(api: TestClient) -> None:
         assert db.execute('SELECT COUNT(*) FROM recipe_metadata WHERE recipe_id = ?', (record['id'],)).fetchone()[0] == 0
 
 
+def test_v2_crud_update_and_canonical_export_roundtrip(api: TestClient) -> None:
+    document = json.loads((ROOT / 'contracts/fixture-v2-synthetic.json').read_text())
+    created = api.post('/api/recipes', json=document, headers=ORIGIN)
+    assert created.status_code == 201
+    url = created.headers['location']
+    assert api.get(url).json()['payload'] == document
+    edited = json.loads(json.dumps(document))
+    edited['recipe']['title'] = 'Corrected synthetic v2 title'
+    response = api.put(url, json=edited, headers={**ORIGIN, 'if-match': '"1"'})
+    assert response.status_code == 204 and response.headers['etag'] == '"2"'
+    exported = api.get(url + '/export')
+    assert exported.json() == edited
+    assert api.post('/api/recipes', content=exported.content, headers={**ORIGIN, 'content-type': 'application/json'}).status_code == 201
+
+
 def test_invalid_bounded_and_origin_requests(api: TestClient) -> None:
     assert api.post('/api/recipes', json=payload()).status_code == 403
     assert api.post('/api/recipes', content='{}', headers=ORIGIN).status_code == 415
@@ -74,6 +89,39 @@ def test_invalid_bounded_and_origin_requests(api: TestClient) -> None:
     missing = '/api/recipes/3a9e339c-b39d-40ef-93b0-107971ba2222'
     assert api.delete(missing, headers={**ORIGIN, 'if-match': '"1"'}).status_code == 404
     assert api.delete(missing, headers={**ORIGIN, 'if-match': '1'}).status_code == 400
+
+
+@pytest.mark.parametrize('version', [[], {}])
+def test_malformed_schema_version_returns_client_error(api: TestClient, version: object) -> None:
+    document = json.loads((ROOT / 'contracts/fixture-v2-synthetic.json').read_text())
+    document['schemaVersion'] = version
+    response = api.post('/api/recipes', json=document, headers=ORIGIN)
+    assert response.status_code == 422
+
+
+def test_integer_valued_float_rational_is_accepted_consistently(api: TestClient) -> None:
+    document = json.loads((ROOT / 'contracts/fixture-v2-synthetic.json').read_text())
+    document['recipe']['ingredientGroups'][0]['items'][0]['measurement']['quantity']['value']['n'] = 1.0
+    assert api.post('/api/recipes', json=document, headers=ORIGIN).status_code == 201
+
+
+@pytest.mark.parametrize(('fixture_name', 'version'), [
+    ('fixture-synthetic-a.json', 1),
+    ('fixture-v2-synthetic.json', 2),
+])
+def test_integral_decimal_schema_versions_are_accepted_from_actual_json(
+    api: TestClient, fixture_name: str, version: int
+) -> None:
+    document = json.loads((ROOT / 'contracts' / fixture_name).read_text())
+    document['schemaVersion'] = float(version)
+    response = api.post(
+        '/api/recipes',
+        content=json.dumps(document),
+        headers={**ORIGIN, 'content-type': 'application/json'},
+    )
+    assert response.status_code == 201
+    record = api.get(response.headers['location']).json()
+    assert record['payload']['schemaVersion'] == float(version)
 
 
 def test_taxonomy_suggestions_are_normalized_currently_used_and_bounded(api: TestClient) -> None:

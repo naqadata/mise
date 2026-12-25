@@ -1,0 +1,220 @@
+{
+  "submissionId": "d748fd8c-65cc-4a09-8951-9f01a0bca983",
+  "duplicatePolicy": "review",
+  "payload": {
+    "schemaVersion": 2,
+    "provenance": {
+      "source": "manual"
+    },
+    "recipe": {
+      "title": "Fixture: spiced tomato dip",
+      "yield": {
+        "display": "2 portions",
+        "measurement": {
+          "quantity": {
+            "kind": "exact",
+            "value": {
+              "n": 2,
+              "d": 1
+            }
+          },
+          "unit": "portion",
+          "approximate": false
+        }
+      },
+      "equipment": [
+        "small saucepan"
+      ],
+      "ingredientGroups": [
+        {
+          "name": "Base",
+          "items": [
+            {
+              "id": "tomato",
+              "name": "tomatoes",
+              "display": "1 × 14.5 oz can tomatoes",
+              "measurement": {
+                "quantity": {
+                  "kind": "exact",
+                  "value": {
+                    "n": 1,
+                    "d": 1
+                  }
+                },
+                "unit": "can",
+                "approximate": false
+              },
+              "optional": false,
+              "packageSize": {
+                "display": "14.5 oz",
+                "measurement": {
+                  "quantity": {
+                    "kind": "exact",
+                    "value": {
+                      "n": 29,
+                      "d": 2
+                    }
+                  },
+                  "unit": "oz_mass",
+                  "approximate": false
+                }
+              }
+            },
+            {
+              "id": "flour",
+              "name": "flour",
+              "display": "60–80 g flour",
+              "measurement": {
+                "quantity": {
+                  "kind": "range",
+                  "min": {
+                    "n": 60,
+                    "d": 1
+                  },
+                  "max": {
+                    "n": 80,
+                    "d": 1
+                  }
+                },
+                "unit": "g",
+                "approximate": true
+              },
+              "optional": false,
+              "originalDisplay": "½ US cup flour",
+              "conversionNote": "Approximate, approved for this fixture"
+            },
+            {
+              "id": "salt",
+              "name": "salt",
+              "display": "Salt to taste",
+              "measurement": {
+                "quantity": {
+                  "kind": "qualitative",
+                  "text": "to taste"
+                },
+                "approximate": false
+              },
+              "optional": false
+            },
+            {
+              "id": "oil",
+              "name": "oil",
+              "display": "1 tbsp oil (optional)",
+              "measurement": {
+                "quantity": {
+                  "kind": "exact",
+                  "value": {
+                    "n": 1,
+                    "d": 1
+                  }
+                },
+                "unit": "tbsp_us",
+                "approximate": false
+              },
+              "optional": true,
+              "substitutions": [
+                {
+                  "name": "butter",
+                  "display": "1 tbsp butter",
+                  "measurement": {
+                    "quantity": {
+                      "kind": "exact",
+                      "value": {
+                        "n": 1,
+                        "d": 1
+                      }
+                    },
+                    "unit": "tbsp_us",
+                    "approximate": false
+                  }
+                }
+              ]
+            }
+          ]
+        }
+      ],
+      "instructionGroups": [
+        {
+          "name": "Cook",
+          "steps": [
+            {
+              "id": "s1",
+              "text": "Combine ½ can of tomatoes and ½ of the flour. Simmer gently for 5 minutes, then simmer uncovered for 10 minutes.",
+              "ingredientIds": [
+                "tomato",
+                "flour",
+                "salt"
+              ],
+              "temperatures": [
+                {
+                  "display": "200°F",
+                  "scale": "F",
+                  "kind": "other",
+                  "min": 200
+                }
+              ],
+              "content": [
+                {
+                  "kind": "text",
+                  "text": "Combine "
+                },
+                {
+                  "kind": "ingredient_quantity",
+                  "id": "ref-tomato-half",
+                  "ingredientId": "tomato",
+                  "original": "½ can of tomatoes",
+                  "quantity": {
+                    "kind": "fraction",
+                    "value": {
+                      "n": 1,
+                      "d": 2
+                    }
+                  }
+                },
+                {
+                  "kind": "text",
+                  "text": " and "
+                },
+                {
+                  "kind": "ingredient_quantity",
+                  "id": "ref-flour-half",
+                  "ingredientId": "flour",
+                  "original": "½ of the flour",
+                  "quantity": {
+                    "kind": "fraction",
+                    "value": {
+                      "n": 1,
+                      "d": 2
+                    }
+                  }
+                },
+                {
+                  "kind": "text",
+                  "text": ". Simmer gently for 5 minutes, then simmer uncovered for 10 minutes."
+                }
+              ],
+              "timerSuggestions": [
+                {
+                  "id": "timer-simmer-covered",
+                  "label": "Simmer gently",
+                  "seconds": 300
+                },
+                {
+                  "id": "timer-simmer-uncovered",
+                  "label": "Simmer uncovered",
+                  "seconds": 600
+                }
+              ]
+            }
+          ]
+        }
+      ],
+      "notes": [
+        {
+          "kind": "variation",
+          "text": "Oil is optional."
+        }
+      ]
+    }
+  }
+}
