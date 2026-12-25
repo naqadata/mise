@@ -305,6 +305,47 @@ button:disabled { cursor: not-allowed; opacity: .5; }
 .preferred-units { display: flex; flex-wrap: wrap; gap: 8px; }
 .quantity-notice { padding: 10px 12px; border-left: 3px solid var(--accent); background: var(--surface); color: var(--muted); font-size: 13px; line-height: 1.5; }
 .detail-export { display: inline-block; padding: 10px 14px; color: var(--ink); }
+.cook-mode { padding-bottom: 28px; }
+.cook-mode-header { display: flex; align-items: flex-start; justify-content: space-between; gap: 20px; padding: 16px 0 22px; border-bottom: 1px solid var(--divider); }
+.cook-mode-header .eyebrow { margin-bottom: 8px; }
+.cook-mode-header h1 { margin: 0; font-size: clamp(32px, 5vw, 48px); overflow-wrap: anywhere; }
+.cook-mode-yield, .cook-mode-description { margin: 10px 0 0; color: var(--muted); }
+.cook-mode-description { max-width: 720px; line-height: 1.55; }
+.cook-exit { min-height: 48px; flex: 0 0 auto; }
+.cook-mode-layout { display: grid; grid-template-columns: minmax(235px, .72fr) minmax(0, 1.65fr); align-items: start; gap: clamp(24px, 4vw, 54px); padding-top: 22px; }
+.cook-ingredient-panel { position: sticky; top: 18px; min-width: 0; max-height: calc(100vh - 36px); padding: 16px; border: 1px solid var(--divider); border-radius: 10px; background: var(--surface); }
+.cook-ingredient-panel > h2, .cook-ingredients-sheet h2 { margin: 0; font: 500 26px/1.2 var(--font-heading); }
+.cook-ingredient-scroll { max-height: calc(100vh - 105px); overflow-y: auto; }
+.cook-ingredient-group { margin-top: 18px; }
+.cook-ingredient-group h3 { margin: 0 0 8px; font-size: 16px; }
+.cook-ingredient-group ul { padding: 0; margin: 0; list-style: none; }
+.cook-ingredient-group li { border-top: 1px solid var(--divider); }
+.cook-ingredient { display: flex; min-height: 52px; align-items: center; gap: 12px; padding: 8px 4px; cursor: pointer; line-height: 1.4; }
+.cook-ingredient input { width: 22px; height: 22px; flex: 0 0 auto; accent-color: var(--action); }
+.cook-ingredient > span { min-width: 0; }
+.cook-ingredient small { display: block; margin-top: 2px; color: var(--muted); }
+.cook-ingredient.checked strong { color: var(--muted); text-decoration: line-through; }
+.cook-instructions { min-width: 0; }
+.cook-step-navigation { position: sticky; top: 0; z-index: 2; display: flex; justify-content: space-between; gap: 8px; padding: 8px 0 14px; background: var(--page); }
+.cook-step-navigation button { min-height: 48px; }
+.cook-instruction-group { margin: 14px 0 30px; }
+.cook-instruction-group h2 { padding-bottom: 10px; border-bottom: 1px solid var(--divider); font: 500 28px var(--font-heading); }
+.cook-instruction-group ol { padding-left: 32px; }
+.cook-instruction-group li { padding: 8px 0 18px 4px; }
+.cook-instruction-group li::marker { color: var(--accent-text); font-weight: 700; }
+.cook-step { display: block; width: 100%; min-height: 64px; padding: 14px 16px; border: 2px solid transparent; border-radius: 9px; background: transparent; color: var(--ink); font: inherit; line-height: 1.65; text-align: left; cursor: pointer; }
+.cook-step:hover { background: var(--surface); }
+.cook-step.active { border-color: var(--sage); background: color-mix(in srgb, var(--sage) 12%, var(--surface)); box-shadow: inset 4px 0 var(--action); }
+.cook-step:focus-visible { outline: 3px solid var(--accent-text); outline-offset: 2px; }
+.cook-step-metadata { display: flex; flex-wrap: wrap; gap: 8px; padding: 3px 16px 0; }
+.cook-step-metadata span { padding: 5px 9px; border-radius: 5px; background: var(--surface); color: var(--muted); font-size: 13px; }
+.cook-mobile-controls { display: none; }
+.cook-ingredients-dialog { width: min(560px, calc(100% - 28px)); max-height: min(80vh, 760px); padding: 0; border: 1px solid var(--divider); border-radius: 14px; background: var(--surface); color: var(--ink); }
+.cook-ingredients-dialog::backdrop { background: rgb(15 20 16 / 55%); }
+.cook-ingredients-sheet { padding: 18px; }
+.cook-ingredients-sheet > header { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding-bottom: 12px; border-bottom: 1px solid var(--divider); }
+.cook-ingredients-sheet .cook-ingredient-scroll { max-height: calc(80vh - 92px); }
+.cook-timers-notice { margin: 14px 0; }
 .lifecycle-dialog { max-width: min(480px, calc(100% - 32px)); padding: 24px; border: 1px solid var(--divider); border-radius: 12px; background: var(--surface); color: var(--ink); }
 .lifecycle-dialog::backdrop { background: rgb(15 20 16 / 55%); }
 .recipe-editor { max-width: 900px; margin: 24px auto 48px; }
@@ -354,7 +395,24 @@ button:disabled { cursor: not-allowed; opacity: .5; }
   .detail-section > h2 { margin-top: 22px; }
   .detail-mobile-panel { height: auto; min-height: 0; max-height: none; overflow: visible; padding: 0 4px 20px 0; }
   .detail-back { margin: 18px 0; }
+  .recipe-detail-cooking { padding-bottom: 32px; }
+  .cook-mode-header { gap: 12px; padding-top: 10px; }
+  .cook-mode-header h1 { font-size: clamp(30px, 9vw, 40px); }
+  .cook-mode-header .cook-exit { padding: 10px 12px; }
+  .cook-mode-layout { display: block; padding-top: 8px; }
+  .cook-ingredient-panel, .cook-step-navigation { display: none; }
+  .cook-instruction-group { margin-top: 8px; }
+  .cook-instruction-group h2 { font-size: 24px; }
+  .cook-step { min-height: 68px; padding: 14px 12px; }
+  .cook-step-metadata { padding-left: 12px; }
+  .cook-mobile-controls { position: sticky; top: 0; z-index: 8; display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 4px; margin: 10px -20px 0; padding: 6px 10px; border-top: 1px solid var(--divider); border-bottom: 1px solid var(--divider); background: var(--surface); }
+  .cook-mobile-controls button { min-width: 0; min-height: 48px; padding: 5px 2px; font-size: 12px; line-height: 1.15; overflow-wrap: anywhere; }
+  .cook-mobile-controls button:focus-visible { outline: 3px solid var(--accent-text); outline-offset: -3px; }
+  .cook-ingredients-dialog { position: fixed; inset: auto 0 0; width: 100%; max-width: none; max-height: min(82vh, 760px); margin: 0; border-radius: 16px 16px 0 0; }
+  .cook-ingredients-sheet { padding: 18px 18px calc(18px + env(safe-area-inset-bottom)); }
+  .cook-ingredients-sheet .cook-ingredient-scroll { max-height: calc(82vh - 104px); }
 }
+@media (max-width: 380px) { .cook-mobile-controls { margin-right: -16px; margin-left: -16px; } }
 @media (max-width: 560px) { .import-card { padding: 20px 16px; } .intro { padding-top: 48px; } }
 @media (max-width: 620px) {
   .recipe-library-list .recipe-card { display: grid; grid-template-columns: minmax(0, 1fr); gap: 7px 12px; padding: 14px; }

@@ -227,8 +227,9 @@ export function formatInlineQuantity(item: Ingredient | undefined, reference: { 
   const text = formatMeasurement(measurement, inlineScale, mode, preferences);
   if (!text) return reference.original;
   const hasIngredientName = reference.original.toLocaleLowerCase().includes(item.name.toLocaleLowerCase());
+  const amountAdjusted = effectiveScale.n !== effectiveScale.d;
   const annotation = hasIngredientName
-    ? `adjusted from original reference “${reference.original}”`
+    ? `${amountAdjusted ? 'adjusted from original reference' : 'original phrase'} “${reference.original}”`
     : `${item.name}; original amount “${reference.original}”`;
   return text === reference.original ? text : `${text} (${annotation})`;
 }
