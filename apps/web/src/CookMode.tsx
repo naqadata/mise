@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import type { Ingredient } from './quantityDisplay';
+import type { CookSession } from './cookSession';
 
 type QuantityReference = { original: string; quantity: { kind: 'full' | 'fraction'; value?: { n: number; d: number } } };
 type CookStepContent = { kind: 'text'; text: string } | ({ kind: 'ingredient_quantity'; id: string; ingredientId: string } & QuantityReference);
@@ -18,21 +19,25 @@ type CookModeRecipe = {
   instructionGroups: { name?: string; steps: CookStep[] }[];
 };
 
-export function CookMode({ recipe, formatIngredient, formatInline, quantityNoticeVisible, activeServings, onExit }: {
+export function CookMode({ recipe, session, storageAvailable, formatIngredient, formatInline, quantityNoticeVisible, onSessionChange, onStartOver, onExit }: {
   recipe: CookModeRecipe;
+  session: CookSession;
+  storageAvailable: boolean;
   formatIngredient: (item: Ingredient) => string;
   formatInline: (reference: Extract<CookStepContent, { kind: 'ingredient_quantity' }>) => string;
   quantityNoticeVisible: boolean;
-  activeServings?: string;
+  onSessionChange: (change: Partial<Pick<CookSession, 'activeStepId' | 'checkedIngredientIds' | 'targetServings'>>) => void;
+  onStartOver: () => void;
   onExit: () => void;
 }) {
   const steps = recipe.instructionGroups.flatMap(group => group.steps);
-  const [activeStepId, setActiveStepId] = useState(steps[0]?.id || '');
-  const [checkedIds, setCheckedIds] = useState<Set<string>>(() => new Set());
+  const activeStepId = session.activeStepId;
+  const checkedIds = new Set(session.checkedIngredientIds);
   const [timersMessageVisible, setTimersMessageVisible] = useState(false);
   const [currentStepOffscreen, setCurrentStepOffscreen] = useState(false);
   const stepNodes = useRef(new Map<string, HTMLButtonElement>());
   const ingredientsDialog = useRef<HTMLDialogElement>(null);
+  const startOverDialog = useRef<HTMLDialogElement>(null);
   const activeIndex = Math.max(0, steps.findIndex(step => step.id === activeStepId));
 
   useEffect(() => {
@@ -59,16 +64,14 @@ export function CookMode({ recipe, formatIngredient, formatInline, quantityNotic
   function scrollToStep(index: number) {
     const step = steps[index];
     if (!step) return;
-    setActiveStepId(step.id);
+    onSessionChange({ activeStepId: step.id });
     stepNodes.current.get(step.id)?.scrollIntoView({ behavior: 'smooth', block: 'center' });
   }
 
   function toggleIngredient(id: string) {
-    setCheckedIds(current => {
-      const next = new Set(current);
-      if (next.has(id)) next.delete(id); else next.add(id);
-      return next;
-    });
+    const next = new Set(checkedIds);
+    if (next.has(id)) next.delete(id); else next.add(id);
+    onSessionChange({ checkedIngredientIds: [...next] });
   }
 
   function checklist() {
@@ -99,15 +102,18 @@ export function CookMode({ recipe, formatIngredient, formatInline, quantityNotic
       <div>
         <p className="eyebrow">COOK MODE{recipe.category ? ` · ${recipe.category}` : ''}{recipe.cuisine ? ` · ${recipe.cuisine}` : ''}</p>
         <h1>{recipe.title}</h1>
-        {(recipe.yield?.display || activeServings || recipe.times) && <div className="recipe-facts cook-mode-facts">
-          {activeServings && <span><b>Target servings</b> {activeServings}</span>}
-          {recipe.yield?.display && <span><b>{activeServings ? 'Original yield' : 'Yield'}</b> {recipe.yield.display}</span>}
+        {(recipe.yield?.display || session.targetServings || recipe.times) && <div className="recipe-facts cook-mode-facts">
+          {session.targetServings && <span><b>Target servings</b> {session.targetServings}</span>}
+          {recipe.yield?.display && <span><b>{session.targetServings ? 'Original yield' : 'Yield'}</b> {recipe.yield.display}</span>}
           {recipe.times && Object.entries(recipe.times).filter(([, value]) => value?.display).map(([name, value]) => <span key={name}><b>{name}</b> {value.display}</span>)}
         </div>}
         {recipe.description && <p className="cook-mode-description">{recipe.description}</p>}
         {recipe.tags?.length ? <ul className="recipe-tags cook-mode-tags" aria-label="Recipe tags">{recipe.tags.map(tag => <li key={tag}>{tag}</li>)}</ul> : null}
       </div>
-      <button type="button" className="secondary cook-exit" onClick={onExit}>Exit cooking</button>
+      <div className="cook-mode-header-actions">
+        <button type="button" className="secondary" onClick={() => startOverDialog.current?.showModal()}>Start over</button>
+        <button type="button" className="secondary cook-exit" onClick={onExit}>Exit cooking</button>
+      </div>
     </header>
 
     <nav className="cook-mobile-controls" aria-label="Cooking controls">
@@ -118,6 +124,7 @@ export function CookMode({ recipe, formatIngredient, formatInline, quantityNotic
       <button type="button" onClick={() => setTimersMessageVisible(value => !value)}>Timers</button>
     </nav>
     {timersMessageVisible && <p className="quantity-notice cook-timers-notice" role="status">Timer controls will be available here in a future update.</p>}
+    {!storageAvailable && <p className="quantity-notice" role="status">Browser storage is unavailable. Cooking progress will stay in memory until you leave or reload this page.</p>}
 
     <div className="cook-mode-layout">
       <aside className="cook-ingredient-panel" aria-label="Ingredient checklist">
@@ -141,7 +148,7 @@ export function CookMode({ recipe, formatIngredient, formatInline, quantityNotic
                 type="button"
                 className={activeStepId === step.id ? 'cook-step active' : 'cook-step'}
                 aria-current={activeStepId === step.id ? 'step' : undefined}
-                onClick={() => setActiveStepId(step.id)}
+                onClick={() => onSessionChange({ activeStepId: step.id })}
                 ref={node => { if (node) stepNodes.current.set(step.id, node); else stepNodes.current.delete(step.id); }}
               >{stepContent(step)}</button>
               <div className="cook-step-metadata">
@@ -165,6 +172,14 @@ export function CookMode({ recipe, formatIngredient, formatInline, quantityNotic
       <div className="cook-ingredients-sheet">
         <header><h2 id="cook-ingredients-title">Ingredients</h2><button type="button" className="secondary" onClick={() => ingredientsDialog.current?.close()}>Close</button></header>
         <div className="cook-ingredient-scroll">{checklist()}</div>
+      </div>
+    </dialog>
+    <dialog className="lifecycle-dialog" ref={startOverDialog} aria-labelledby="cook-start-over-title">
+      <h2 id="cook-start-over-title">Start over with {recipe.title}?</h2>
+      <p>This resets this recipe’s active step, ingredient checklist, and serving adjustment. Other recipes, measurement preferences, and timers are unchanged.</p>
+      <div className="actions">
+        <button type="button" className="secondary" autoFocus onClick={() => startOverDialog.current?.close()}>Cancel</button>
+        <button type="button" onClick={() => { onStartOver(); startOverDialog.current?.close(); }}>Start over</button>
       </div>
     </dialog>
   </section>;
