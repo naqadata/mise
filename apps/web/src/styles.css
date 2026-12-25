@@ -309,6 +309,8 @@ button:disabled { cursor: not-allowed; opacity: .5; }
 .cook-mode-header { display: flex; align-items: flex-start; justify-content: space-between; gap: 20px; padding: 16px 0 22px; border-bottom: 1px solid var(--divider); }
 .cook-mode-header .eyebrow { margin-bottom: 8px; }
 .cook-mode-header h1 { margin: 0; font-size: clamp(32px, 5vw, 48px); overflow-wrap: anywhere; }
+.cook-mode-header-actions { display: flex; flex: 0 0 auto; flex-direction: column; gap: 8px; }
+.cook-mode-header-actions button { min-height: 48px; }
 .cook-mode-yield, .cook-mode-description { margin: 10px 0 0; color: var(--muted); }
 .cook-mode-description { max-width: 720px; line-height: 1.55; }
 .cook-exit { min-height: 48px; flex: 0 0 auto; }
@@ -398,7 +400,8 @@ button:disabled { cursor: not-allowed; opacity: .5; }
   .recipe-detail-cooking { padding-bottom: 32px; }
   .cook-mode-header { gap: 12px; padding-top: 10px; }
   .cook-mode-header h1 { font-size: clamp(30px, 9vw, 40px); }
-  .cook-mode-header .cook-exit { padding: 10px 12px; }
+  .cook-mode-header-actions { gap: 6px; }
+  .cook-mode-header-actions button { padding: 10px 12px; font-size: 12px; }
   .cook-mode-layout { display: block; padding-top: 8px; }
   .cook-ingredient-panel, .cook-step-navigation { display: none; }
   .cook-instruction-group { margin-top: 8px; }
