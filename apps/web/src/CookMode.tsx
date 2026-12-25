@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import type { Ingredient } from './quantityDisplay';
 import type { CookSession } from './cookSession';
 import { useKitchenTimers } from './KitchenTimers';
+import { useScreenWakeLock } from './useScreenWakeLock';
 
 type QuantityReference = { original: string; quantity: { kind: 'full' | 'fraction'; value?: { n: number; d: number } } };
 type CookStepContent = { kind: 'text'; text: string } | ({ kind: 'ingredient_quantity'; id: string; ingredientId: string } & QuantityReference);
@@ -36,6 +37,7 @@ export function CookMode({ recipeId, recipe, session, storageAvailable, formatIn
   const activeStepId = session.activeStepId;
   const checkedIds = new Set(session.checkedIngredientIds);
   const timers = useKitchenTimers();
+  const screenWake = useScreenWakeLock();
   const [timerError, setTimerError] = useState<{ stepId: string; message: string } | null>(null);
   const [currentStepOffscreen, setCurrentStepOffscreen] = useState(false);
   const stepNodes = useRef(new Map<string, HTMLButtonElement>());
@@ -114,6 +116,10 @@ export function CookMode({ recipeId, recipe, session, storageAvailable, formatIn
         {recipe.tags?.length ? <ul className="recipe-tags cook-mode-tags" aria-label="Recipe tags">{recipe.tags.map(tag => <li key={tag}>{tag}</li>)}</ul> : null}
       </div>
       <div className="cook-mode-header-actions">
+        <div className="screen-wake-control">
+          <button type="button" className="secondary" aria-pressed={screenWake.enabled} onClick={screenWake.toggle}>{screenWake.enabled ? 'Turn off screen wake' : 'Keep screen awake'}</button>
+          <p role="status" aria-live="polite">{screenWake.status}</p>
+        </div>
         <button type="button" className="secondary" onClick={() => startOverDialog.current?.showModal()}>Start over</button>
         <button type="button" className="secondary cook-exit" onClick={onExit}>Exit cooking</button>
       </div>

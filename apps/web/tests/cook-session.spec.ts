@@ -178,7 +178,7 @@ test('corrupt session data falls back to a safe default', async ({ page }) => {
   const mode = await openCookMode(page, first.id);
   await expect(mode.getByRole('button', { name: /Session A first synthetic step/ })).toHaveAttribute('aria-current', 'step');
   await expect(mode.getByRole('checkbox', { name: /flour/ })).not.toBeChecked();
-  await expect(mode.getByRole('status')).toHaveCount(0);
+  await expect(mode.locator('.quantity-notice[role="status"]')).toHaveCount(0);
 });
 
 test('unavailable storage keeps an in-memory session across cook-mode exits', async ({ page }) => {
@@ -192,7 +192,7 @@ test('unavailable storage keeps an in-memory session across cook-mode exits', as
     Storage.prototype.setItem = function (name, value) { if (name === key) throw new Error('storage blocked'); return set.call(this, name, value); };
   }, first.id);
   const mode = await openCookMode(page, first.id);
-  await expect(mode.getByRole('status')).toContainText('Browser storage is unavailable');
+  await expect(mode.locator('.quantity-notice[role="status"]')).toContainText('Browser storage is unavailable');
   const thirdStep = mode.getByRole('button', { name: /Session A third synthetic step/ });
   await thirdStep.click();
   await mode.getByRole('checkbox', { name: /salt/ }).check();

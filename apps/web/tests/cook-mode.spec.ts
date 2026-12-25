@@ -203,6 +203,70 @@ test('foreground expiry requests audible alarm after explicit sound activation',
   await expect.poll(() => page.evaluate(() => (window as Window & { __beeps?: number }).__beeps)).toBe(2);
 });
 
+test('screen wake opt-in reacquires on visibility and releases on exit without persisting', async ({ page }) => {
+  await page.addInitScript(() => {
+    const state = window as Window & { __wakeRequests?: number; __wakeReleases?: number; __setVisibility?: (value: DocumentVisibilityState) => void };
+    let visibility: DocumentVisibilityState = 'visible';
+    state.__wakeRequests = 0; state.__wakeReleases = 0;
+    state.__setVisibility = value => { visibility = value; document.dispatchEvent(new Event('visibilitychange')); };
+    Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => visibility });
+    Object.defineProperty(navigator, 'wakeLock', { configurable: true, value: { request: async () => {
+      state.__wakeRequests! += 1;
+      const listeners = new Set<() => void>();
+      return { addEventListener: (_type: string, listener: () => void) => listeners.add(listener), release: async () => { state.__wakeReleases! += 1; for (const listener of listeners) listener(); } };
+    } } });
+  });
+  await openCookMode(page);
+  const wakeButton = page.getByRole('button', { name: 'Keep screen awake' });
+  const wakeStatus = page.locator('.screen-wake-control').getByRole('status');
+  await wakeButton.click();
+  await expect(wakeStatus).toContainText('Screen wake is active while this tab stays visible');
+  await expect(page.getByRole('button', { name: 'Turn off screen wake' })).toHaveAttribute('aria-pressed', 'true');
+  expect(await page.evaluate(() => (window as Window & { __wakeRequests: number }).__wakeRequests)).toBe(1);
+
+  await page.evaluate(() => (window as Window & { __setVisibility: (value: DocumentVisibilityState) => void }).__setVisibility('hidden'));
+  await expect(wakeStatus).toContainText('paused while this tab is hidden');
+  expect(await page.evaluate(() => (window as Window & { __wakeReleases: number }).__wakeReleases)).toBe(1);
+  await page.evaluate(() => (window as Window & { __setVisibility: (value: DocumentVisibilityState) => void }).__setVisibility('visible'));
+  await expect(wakeStatus).toContainText('Screen wake is active while this tab stays visible');
+  expect(await page.evaluate(() => (window as Window & { __wakeRequests: number }).__wakeRequests)).toBe(2);
+
+  await page.getByRole('button', { name: 'Exit cooking' }).click();
+  await expect(page.getByRole('button', { name: 'Start cooking' })).toBeVisible();
+  expect(await page.evaluate(() => (window as Window & { __wakeReleases: number }).__wakeReleases)).toBe(2);
+  await page.getByRole('button', { name: 'Start cooking' }).click();
+  await expect(page.getByRole('button', { name: 'Keep screen awake' })).toHaveAttribute('aria-pressed', 'false');
+  await page.reload();
+  await openCookMode(page);
+  await expect(page.getByRole('button', { name: 'Keep screen awake' })).toHaveAttribute('aria-pressed', 'false');
+});
+
+test('screen wake lock reports unsupported and denied browser states clearly', async ({ page }) => {
+  await page.addInitScript(() => Object.defineProperty(navigator, 'wakeLock', { configurable: true, value: { request: async () => { throw new DOMException('Denied', 'NotAllowedError'); } } }));
+  await openCookMode(page);
+  const wakeStatus = page.locator('.screen-wake-control').getByRole('status');
+  await page.getByRole('button', { name: 'Keep screen awake' }).click();
+  await expect(wakeStatus).toContainText('Screen wake could not be enabled. The screen may sleep normally.');
+
+  await page.reload();
+  await page.addInitScript(() => Object.defineProperty(navigator, 'wakeLock', { configurable: true, value: undefined }));
+  await openCookMode(page);
+  await page.getByRole('button', { name: 'Keep screen awake' }).click();
+  await expect(page.locator('.screen-wake-control').getByRole('status')).toContainText('Screen wake lock is not available in this browser.');
+});
+
+test('short landscape cook mode keeps wake and timer controls clear of floating actions', async ({ page }, testInfo) => {
+  await page.setViewportSize({ width: 844, height: 390 });
+  await openCookMode(page);
+  await expect(page.getByRole('button', { name: 'Keep screen awake' })).toBeVisible();
+  await expect(page.locator('.global-timer-trigger')).toBeHidden();
+  await expect(page.locator('.timer-nav-link')).toBeVisible();
+  await expect(page.getByRole('navigation', { name: 'Cooking controls' })).toBeVisible();
+  const overflow = await page.evaluate(() => Array.from(document.querySelectorAll('*')).filter(element => { const bounds = element.getBoundingClientRect(); return bounds.left < -1 || bounds.right > innerWidth + 1; }).map(element => { const bounds = element.getBoundingClientRect(); return `${element.tagName.toLowerCase()}.${String(element.className).replaceAll(' ', '.')}[${element.textContent?.trim().slice(0, 30)}] ${Math.round(bounds.left)}..${Math.round(bounds.right)} parent=${element.parentElement?.className}`; }));
+  expect(overflow, JSON.stringify(overflow)).toEqual([]);
+  await page.screenshot({ path: testInfo.outputPath('cook-mode-short-landscape.png'), fullPage: true });
+});
+
 test('finished timer alert stays visible after closing the panel and switching recipes without sound', async ({ page }) => {
   await page.clock.install({ time: new Date('2026-01-01T12:00:00Z') });
   await page.route('**/api/**', route => {
@@ -242,14 +306,14 @@ test('one-tap suggestion failures explain invalid input and the global timer lim
   await openCookMode(page, invalidRecord);
   const mode = page.getByRole('region', { name: 'Cooking mode' });
   await mode.getByRole('button', { name: 'Start timer' }).click();
-  await expect(mode.getByRole('status')).toContainText('Timer not started: Enter a duration');
+  await expect(mode.locator('.cook-timer-error')).toContainText('Timer not started: Enter a duration');
 
   const fullStorage = Array.from({ length: 100 }, (_, index) => createKitchenTimer({ label: `Existing ${index}`, seconds: 3600 }, Date.now(), `existing-${index}`, 'fixture'));
   await page.addInitScript(value => localStorage.setItem('mise.kitchenTimers.v1', value), JSON.stringify(fullStorage));
   await openCookMode(page);
   const fullMode = page.getByRole('region', { name: 'Cooking mode' });
   await fullMode.getByRole('button', { name: 'Start timer' }).click();
-  await expect(fullMode.getByRole('status')).toContainText('100 timers');
+  await expect(fullMode.locator('.cook-timer-error')).toContainText('100 timers');
 });
 
 test('two tabs reconcile timer additions, updates and removals without storage echo', async ({ page }) => {
