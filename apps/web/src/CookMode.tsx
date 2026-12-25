@@ -1,0 +1,171 @@
+import { useEffect, useRef, useState } from 'react';
+import type { Ingredient } from './quantityDisplay';
+
+type QuantityReference = { original: string; quantity: { kind: 'full' | 'fraction'; value?: { n: number; d: number } } };
+type CookStepContent = { kind: 'text'; text: string } | ({ kind: 'ingredient_quantity'; id: string; ingredientId: string } & QuantityReference);
+type CookStep = { id: string; text: string; content?: CookStepContent[]; duration?: { display: string }; temperatures?: { display: string }[] };
+type CookModeRecipe = {
+  title: string;
+  description?: string;
+  category?: string;
+  cuisine?: string;
+  tags?: string[];
+  yield?: { display: string };
+  times?: Record<string, { display: string }>;
+  equipment?: string[];
+  notes?: { kind: string; text: string }[];
+  ingredientGroups: { name?: string; items: Ingredient[] }[];
+  instructionGroups: { name?: string; steps: CookStep[] }[];
+};
+
+export function CookMode({ recipe, formatIngredient, formatInline, quantityNoticeVisible, activeServings, onExit }: {
+  recipe: CookModeRecipe;
+  formatIngredient: (item: Ingredient) => string;
+  formatInline: (reference: Extract<CookStepContent, { kind: 'ingredient_quantity' }>) => string;
+  quantityNoticeVisible: boolean;
+  activeServings?: string;
+  onExit: () => void;
+}) {
+  const steps = recipe.instructionGroups.flatMap(group => group.steps);
+  const [activeStepId, setActiveStepId] = useState(steps[0]?.id || '');
+  const [checkedIds, setCheckedIds] = useState<Set<string>>(() => new Set());
+  const [timersMessageVisible, setTimersMessageVisible] = useState(false);
+  const [currentStepOffscreen, setCurrentStepOffscreen] = useState(false);
+  const stepNodes = useRef(new Map<string, HTMLButtonElement>());
+  const ingredientsDialog = useRef<HTMLDialogElement>(null);
+  const activeIndex = Math.max(0, steps.findIndex(step => step.id === activeStepId));
+
+  useEffect(() => {
+    const updateCurrentStepVisibility = () => {
+      const node = stepNodes.current.get(activeStepId);
+      if (!node) { setCurrentStepOffscreen(false); return; }
+      const bounds = node.getBoundingClientRect();
+      const visible = bounds.bottom > 72 && bounds.top < window.innerHeight - 88;
+      setCurrentStepOffscreen(!visible);
+    };
+    updateCurrentStepVisibility();
+    window.addEventListener('scroll', updateCurrentStepVisibility, { passive: true });
+    window.addEventListener('resize', updateCurrentStepVisibility);
+    return () => {
+      window.removeEventListener('scroll', updateCurrentStepVisibility);
+      window.removeEventListener('resize', updateCurrentStepVisibility);
+    };
+  }, [activeStepId]);
+
+  useEffect(() => {
+    if (activeStepId) stepNodes.current.get(activeStepId)?.focus();
+  }, []);
+
+  function scrollToStep(index: number) {
+    const step = steps[index];
+    if (!step) return;
+    setActiveStepId(step.id);
+    stepNodes.current.get(step.id)?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  }
+
+  function toggleIngredient(id: string) {
+    setCheckedIds(current => {
+      const next = new Set(current);
+      if (next.has(id)) next.delete(id); else next.add(id);
+      return next;
+    });
+  }
+
+  function checklist() {
+    return recipe.ingredientGroups.map((group, groupIndex) => <section className="cook-ingredient-group" key={`${group.name || 'ingredients'}-${groupIndex}`}>
+      <h3>{group.name || `Ingredients ${recipe.ingredientGroups.length > 1 ? groupIndex + 1 : ''}`}</h3>
+      <ul>{group.items.map(item => {
+        const display = formatIngredient(item);
+        const readableDisplay = display.toLocaleLowerCase().includes(item.name.toLocaleLowerCase()) ? display : `${display} ${item.name}`;
+        return <li key={item.id}>
+          <label className={checkedIds.has(item.id) ? 'cook-ingredient checked' : 'cook-ingredient'}>
+            <input type="checkbox" checked={checkedIds.has(item.id)} onChange={() => toggleIngredient(item.id)} />
+            <span><strong>{readableDisplay}</strong>{item.preparation && <small>{item.preparation}</small>}{item.optional && <small>optional</small>}</span>
+          </label>
+        </li>;
+      })}</ul>
+    </section>);
+  }
+
+  function stepContent(step: CookStep) {
+    if (!step.content?.length) return step.text;
+    return step.content.map((part, partIndex) => part.kind === 'text'
+      ? <span key={`text-${partIndex}`}>{part.text}</span>
+      : <span className="ingredient-quantity" key={part.id}>{formatInline(part)}</span>);
+  }
+
+  return <section className="cook-mode" aria-label="Cooking mode">
+    <header className="cook-mode-header">
+      <div>
+        <p className="eyebrow">COOK MODE{recipe.category ? ` · ${recipe.category}` : ''}{recipe.cuisine ? ` · ${recipe.cuisine}` : ''}</p>
+        <h1>{recipe.title}</h1>
+        {(recipe.yield?.display || activeServings || recipe.times) && <div className="recipe-facts cook-mode-facts">
+          {activeServings && <span><b>Target servings</b> {activeServings}</span>}
+          {recipe.yield?.display && <span><b>{activeServings ? 'Original yield' : 'Yield'}</b> {recipe.yield.display}</span>}
+          {recipe.times && Object.entries(recipe.times).filter(([, value]) => value?.display).map(([name, value]) => <span key={name}><b>{name}</b> {value.display}</span>)}
+        </div>}
+        {recipe.description && <p className="cook-mode-description">{recipe.description}</p>}
+        {recipe.tags?.length ? <ul className="recipe-tags cook-mode-tags" aria-label="Recipe tags">{recipe.tags.map(tag => <li key={tag}>{tag}</li>)}</ul> : null}
+      </div>
+      <button type="button" className="secondary cook-exit" onClick={onExit}>Exit cooking</button>
+    </header>
+
+    <nav className="cook-mobile-controls" aria-label="Cooking controls">
+      <button type="button" onClick={() => ingredientsDialog.current?.showModal()}>Ingredients</button>
+      <button type="button" disabled={activeIndex <= 0} onClick={() => scrollToStep(activeIndex - 1)}>Previous</button>
+      <button type="button" disabled={!currentStepOffscreen} onClick={() => scrollToStep(activeIndex)}>Current step</button>
+      <button type="button" disabled={activeIndex >= steps.length - 1} onClick={() => scrollToStep(activeIndex + 1)}>Next</button>
+      <button type="button" onClick={() => setTimersMessageVisible(value => !value)}>Timers</button>
+    </nav>
+    {timersMessageVisible && <p className="quantity-notice cook-timers-notice" role="status">Timer controls will be available here in a future update.</p>}
+
+    <div className="cook-mode-layout">
+      <aside className="cook-ingredient-panel" aria-label="Ingredient checklist">
+        <h2>Ingredients</h2>
+        <div className="cook-ingredient-scroll">{checklist()}</div>
+      </aside>
+
+      <section className="cook-instructions" aria-label="Instructions">
+        {quantityNoticeVisible && <p className="quantity-notice">Only linked instruction quantities adjust; amounts left in prose remain as written when servings or measurement units change.</p>}
+        <nav className="cook-step-navigation" aria-label="Step navigation">
+          <button type="button" className="secondary" disabled={activeIndex <= 0} onClick={() => scrollToStep(activeIndex - 1)}>Previous</button>
+          <button type="button" className="secondary" disabled={!currentStepOffscreen} onClick={() => scrollToStep(activeIndex)}>Return to current step</button>
+          <button type="button" className="secondary" disabled={activeIndex >= steps.length - 1} onClick={() => scrollToStep(activeIndex + 1)}>Next</button>
+          <button type="button" className="secondary" onClick={() => setTimersMessageVisible(value => !value)}>Timers</button>
+        </nav>
+        <div className="cook-instruction-groups">
+          {recipe.instructionGroups.map((group, groupIndex) => <section className="cook-instruction-group" key={`${group.name || 'method'}-${groupIndex}`}>
+            <h2>{group.name || `Method ${recipe.instructionGroups.length > 1 ? groupIndex + 1 : ''}`}</h2>
+            <ol>{group.steps.map(step => <li key={step.id}>
+              <button
+                type="button"
+                className={activeStepId === step.id ? 'cook-step active' : 'cook-step'}
+                aria-current={activeStepId === step.id ? 'step' : undefined}
+                onClick={() => setActiveStepId(step.id)}
+                ref={node => { if (node) stepNodes.current.set(step.id, node); else stepNodes.current.delete(step.id); }}
+              >{stepContent(step)}</button>
+              <div className="cook-step-metadata">
+                {step.duration && <span>{step.duration.display}</span>}
+                {step.temperatures?.map((temperature, index) => <span key={`${step.id}-temperature-${index}`}>{temperature.display}</span>)}
+              </div>
+            </li>)}</ol>
+          </section>)}
+        </div>
+        {recipe.equipment?.length ? <section className="detail-notes cook-mode-details"><h2>Equipment</h2><ul>{recipe.equipment.map(item => <li key={item}>{item}</li>)}</ul></section> : null}
+        {recipe.notes?.length ? <section className="detail-notes cook-mode-details"><h2>Notes</h2>{recipe.notes.map((note, index) => <p key={`${note.kind}-${index}`}>{note.text}</p>)}</section> : null}
+      </section>
+    </div>
+
+    <dialog
+      className="cook-ingredients-dialog"
+      ref={ingredientsDialog}
+      aria-labelledby="cook-ingredients-title"
+      onClick={event => { if (event.target === event.currentTarget) ingredientsDialog.current?.close(); }}
+    >
+      <div className="cook-ingredients-sheet">
+        <header><h2 id="cook-ingredients-title">Ingredients</h2><button type="button" className="secondary" onClick={() => ingredientsDialog.current?.close()}>Close</button></header>
+        <div className="cook-ingredient-scroll">{checklist()}</div>
+      </div>
+    </dialog>
+  </section>;
+}
