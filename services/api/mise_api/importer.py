@@ -34,10 +34,7 @@ from .storage import ConflictError, RecipeStore, StorageError, _connect, _now, _
 
 MAX_RESPONSE_BYTES = 2 * 1024 * 1024
 MAX_ITEMS = 10
-MAX_WORKER_ITEMS = 30
 MAX_REVIEW = 500
-MAX_RELAY_ARGUMENT_BYTES = 16 * 1024
-MAX_RELAY_RESULT_BYTES = 64 * 1024
 DIGEST = re.compile(r"[0-9a-f]{64}\Z")
 UUID_PATTERN = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\Z")
 
@@ -143,21 +140,6 @@ class RelayClient:
         if result != {"state": outcome}:
             raise TransientError("invalid relay acknowledgement")
 
-    def poll_requests(self) -> list[dict]:
-        result = self._request("/api/worker/pending")
-        items = result.get("items")
-        if set(result) != {"items"} or not isinstance(items, list) or len(items) > MAX_WORKER_ITEMS:
-            raise TransientError("invalid worker request page")
-        return items
-
-    def complete_request(self, identity: str, fingerprint: str, result: dict) -> None:
-        if not isinstance(result, dict) or len(rfc8785.dumps(result)) > MAX_RELAY_RESULT_BYTES:
-            raise PermanentError("invalid worker result")
-        response = self._request("/api/worker/complete", {
-            "id": identity, "fingerprint": fingerprint, "result": result
-        })
-        if response != {"state": "completed"}:
-            raise TransientError("invalid worker completion")
 
 
 def _identity(item: object) -> tuple[str, str]:
@@ -286,148 +268,6 @@ def sync_once(store: RecipeStore, client: RelayClient) -> int:
     return completed
 
 
-def process_worker_request(
-    item: object, store: RecipeStore | None = None, recipe_retrieval_enabled: bool = False
-) -> tuple[str, str, dict]:
-    """Dispatch only the registered local operations; never interpret relay data as a URL or command."""
-    if not isinstance(item, dict) or set(item) != {
-        "id", "operation", "arguments", "fingerprint", "created", "expiresAt"
-    }:
-        raise PermanentError("invalid worker request")
-    try:
-        identity = str(uuid.UUID(item["id"]))
-    except (ValueError, TypeError, AttributeError) as error:
-        raise PermanentError("invalid worker request") from error
-    operation, arguments = item["operation"], item["arguments"]
-    fingerprint, created, expires_at = item["fingerprint"], item["created"], item["expiresAt"]
-    if (identity != item["id"] or not UUID_PATTERN.fullmatch(identity)
-            or not isinstance(operation, str) or not isinstance(arguments, dict)
-            or not isinstance(fingerprint, str) or not DIGEST.fullmatch(fingerprint)
-            or type(created) is not int or type(expires_at) is not int
-            or created < 0 or expires_at <= created or expires_at-created > 180
-            or created > int(time.time()) + 30):
-        raise PermanentError("invalid worker request")
-    component = arguments.get("component")
-    try:
-        arguments_json=rfc8785.dumps(arguments)
-        if len(arguments_json)>MAX_RELAY_ARGUMENT_BYTES:
-            raise PermanentError("worker request arguments too large")
-        observed = hashlib.sha256(rfc8785.dumps({"operation": operation, "arguments": arguments})).hexdigest()
-    except (ValueError, TypeError, rfc8785.CanonicalizationError) as error:
-        raise PermanentError("invalid worker request") from error
-    if observed != fingerprint:
-        raise PermanentError("invalid worker request")
-    if expires_at <= int(time.time()):
-        raise PermanentError("expired worker request")
-    if (operation == "relay.health" and set(arguments) == {"component"}
-            and isinstance(component, str) and component in {"relay", "worker"}):
-        return identity, fingerprint, {"ok": True, "result": {"component": component, "status": "available"}}
-    if operation in {"recipe.search", "recipe.get"}:
-        if not recipe_retrieval_enabled or store is None:
-            return identity, fingerprint, {"ok": False, "error": "operation_disabled"}
-        if operation == "recipe.search":
-            query = arguments.get("query")
-            terms = re.findall(r"\w+", query, flags=re.UNICODE) if isinstance(query, str) else []
-            if (set(arguments) != {"query"} or not isinstance(query, str) or not query.strip()
-                    or len(query) > 200 or not terms or len(terms) > 20):
-                raise PermanentError("invalid recipe search request")
-            found = store.search(query=query, category=None, tag=None, max_total_seconds=None,
-                                 sort="relevance", favorite_ids=[], favorites_only=False,
-                                 limit=10, offset=0)
-            matches = []
-            for row in found["items"]:
-                recipe = row["payload"].get("recipe", {})
-                matches.append({"id": row["id"], "revision": row["revision"],
-                                "title": recipe.get("title", "Untitled recipe"),
-                                "category": found["categoryIdentities"].get(row["id"]) or None})
-            result = {"ok": True, "result": {"matches": matches, "total": found["total"],
-                                              "hasMore": found["total"] > len(matches),
-                                              "selectionRequired": found["total"] > 1}}
-        else:
-            recipe_id = arguments.get("recipeId")
-            if set(arguments) != {"recipeId"} or not isinstance(recipe_id, str):
-                raise PermanentError("invalid recipe retrieval request")
-            try:
-                canonical_id = str(uuid.UUID(recipe_id))
-            except (ValueError, TypeError, AttributeError) as error:
-                raise PermanentError("invalid recipe retrieval request") from error
-            if canonical_id != recipe_id or not UUID_PATTERN.fullmatch(canonical_id):
-                raise PermanentError("invalid recipe retrieval request")
-            row = store.get(canonical_id)
-            result = ({"ok": False, "error": "not_found"} if row is None else
-                      {"ok": True, "result": {"id": canonical_id, "revision": row["revision"],
-                                               "updatedAt": row["updated_at"], "recipe": row["payload"]}})
-        if len(rfc8785.dumps(result)) > MAX_RELAY_RESULT_BYTES:
-            return identity, fingerprint, {"ok": False, "error": "result_too_large"}
-        return identity, fingerprint, result
-    return identity, fingerprint, {"ok": False, "error": "unsupported_operation"}
-
-
-def sync_requests_once(
-    client: RelayClient, store: RecipeStore | None = None, recipe_retrieval_enabled: bool = False
-) -> tuple[int, bool, bool]:
-    completed = 0
-    transient_failure = False
-    permanent_failure = False
-    for item in client.poll_requests():
-        try:
-            identity, fingerprint, result = process_worker_request(
-                item, store, recipe_retrieval_enabled
-            )
-        except PermanentError:
-            permanent_failure = True
-            continue
-        try:
-            client.complete_request(identity, fingerprint, result)
-        except AuthError:
-            raise
-        except PermanentError:
-            permanent_failure = True
-            continue
-        except TransientError:
-            transient_failure = True
-            continue
-        completed += 1
-    return completed, permanent_failure, transient_failure
-
-
-def sync_channels_once(
-    store: RecipeStore, client: RelayClient, recipe_retrieval_enabled: bool = False
-) -> tuple[int, bool, bool]:
-    """Give each channel a bounded turn; authorization failures stop the whole cycle."""
-    completed = 0
-    attention = False
-    recoverable_failure = False
-    try:
-        worker_completed, worker_attention, worker_recoverable = sync_requests_once(
-            client, store, recipe_retrieval_enabled
-        )
-        completed += worker_completed
-        attention = attention or worker_attention
-        recoverable_failure = recoverable_failure or worker_recoverable
-    except AuthError:
-        raise
-    except (TransientError, sqlite3.Error, StorageError, BackupError, OSError):
-        recoverable_failure = True
-    try:
-        completed += sync_once(store, client)
-        attention = attention or status(store)["state"]["state"] == "attention"
-    except AuthError:
-        raise
-    except (TransientError, sqlite3.Error, StorageError, BackupError, OSError):
-        recoverable_failure = True
-    if attention:
-        print("one or more worker requests were invalid or conflicted", file=sys.stderr)
-    return completed, attention, recoverable_failure
-
-
-def persist_cycle_status(store: RecipeStore, attention: bool, recoverable_failure: bool) -> None:
-    if recoverable_failure:
-        set_status(store, "unavailable")
-    else:
-        set_status(store, "attention" if attention else "ok", not attention)
-
-
 def status(store: RecipeStore) -> dict:
     connection = _connect(store.path)
     try:
@@ -499,18 +339,9 @@ def main() -> None:
     delay = 30
     while True:
         try:
-            count, attention, recoverable_failure = sync_channels_once(
-                store, client, os.environ.get("MISE_ENABLE_RECIPE_RETRIEVAL", "false").lower() == "true"
-            )
-            if recoverable_failure:
-                delay = next_backoff(delay)
-                print("one or more importer channels are unavailable; retrying with backoff", file=sys.stderr)
-            else:
-                delay = 30
-            persist_cycle_status(store, attention, recoverable_failure)
+            count = sync_once(store, client)
+            delay = 30
             if args.command == "sync":
-                if recoverable_failure:
-                    raise SystemExit("sync failed; inspect importer status")
                 print(json.dumps({"processed": count, **status(store)})); return
         except AuthError:
             set_status(store, "authorization_failed")
