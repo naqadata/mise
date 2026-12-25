@@ -28,7 +28,10 @@ case "${1:-}" in
     publish_services "${2:-}"
     ;;
   status) compose ps ;;
-  snapshot) compose run --rm --no-deps api python -m mise_api.backup create ;;
+  snapshot)
+    test "$#" -le 2 || { echo 'usage: private-deploy.sh snapshot [immutable image tag]' >&2; exit 1; }
+    MISE_IMAGE="${2:-$MISE_IMAGE}" compose run --rm --no-deps api python -m mise_api.backup create
+    ;;
   verify-snapshot) test "$#" -eq 2 || { echo 'snapshot ID required' >&2; exit 1; }; compose run --rm --no-deps api python -m mise_api.backup verify "$2" ;;
   restore-snapshot)
     test "$#" -eq 2 || { echo 'snapshot ID required' >&2; exit 1; }
