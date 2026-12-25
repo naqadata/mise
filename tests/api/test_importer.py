@@ -361,7 +361,7 @@ def test_worker_request_dispatch_is_allowlisted_and_uses_correlated_id():
     relay.items = [unsupported]
     assert importer.sync_requests_once(relay) == (1, False, False)
     assert relay.acks[-1] == (unsupported['id'], unsupported['fingerprint'],
-                               {'ok': False, 'error': 'unsupported_operation'})
+                               {'ok': False, 'error': 'operation_disabled'})
 
 
 def test_worker_request_rejects_digest_mismatch_and_expiry():
@@ -543,3 +543,47 @@ def test_worker_request_rejects_unbounded_ttl_and_malformed_operation_arguments(
         importer.process_worker_request(too_long)
     malformed = worker_request(arguments={'component': ['worker']})
     assert importer.process_worker_request(malformed)[2] == {'ok': False, 'error': 'unsupported_operation'}
+
+
+def test_recipe_retrieval_is_disabled_by_default_and_returns_canonical_revision(store):
+    payload = json.loads((ROOT / 'contracts/fixture-synthetic-a.json').read_text())
+    recipe_id = store.create(payload)
+    search = worker_request('recipe.search', {'query': 'spiced tomato'})
+    assert importer.process_worker_request(search, store)[2] == {'ok': False, 'error': 'operation_disabled'}
+
+    identity, fingerprint, search_result = importer.process_worker_request(search, store, True)
+    assert identity == search['id'] and fingerprint == search['fingerprint']
+    assert search_result['ok'] is True
+    assert search_result['result']['selectionRequired'] is False
+    assert search_result['result']['total'] == 1
+    match = search_result['result']['matches'][0]
+    assert match == {'id': recipe_id, 'revision': 1, 'title': payload['recipe']['title'], 'category': None}
+    assert 'recipe' not in match
+
+    get = worker_request('recipe.get', {'recipeId': recipe_id})
+    retrieved = importer.process_worker_request(get, store, True)[2]
+    assert retrieved == {'ok': True, 'result': {'id': recipe_id, 'revision': 1,
+                                                'updatedAt': store.get(recipe_id)['updated_at'],
+                                                'recipe': payload}}
+
+
+def test_recipe_search_requires_selection_for_ambiguous_matches_and_get_handles_missing(store):
+    first = json.loads((ROOT / 'contracts/fixture-synthetic-a.json').read_text())
+    second = json.loads(json.dumps(first))
+    second['recipe']['title'] = 'Fixture: another spiced tomato dip'
+    first_id, second_id = store.create(first), store.create(second)
+    request = worker_request('recipe.search', {'query': 'tomato dip'})
+    found = importer.process_worker_request(request, store, True)[2]['result']
+    assert found['selectionRequired'] is True
+    assert found['total'] == 2
+    assert {match['id'] for match in found['matches']} == {first_id, second_id}
+
+    missing = worker_request('recipe.get', {'recipeId': str(uuid4())})
+    assert importer.process_worker_request(missing, store, True)[2] == {'ok': False, 'error': 'not_found'}
+
+
+def test_recipe_search_rejects_empty_or_unbounded_queries(store):
+    for query in ('!!!', 'x' * 201, ' '.join(f'term{index}' for index in range(21))):
+        with pytest.raises(importer.PermanentError, match='search request'):
+            importer.process_worker_request(worker_request('recipe.search', {'query': query}), store,
+                                            recipe_retrieval_enabled=True)

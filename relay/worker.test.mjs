@@ -317,3 +317,40 @@ test('worker burst fits one bounded poll and expiry restores admission capacity'
  const afterExpiry=await worker.fetch(request('/api/worker/pending','GET',undefined,machine),env);
  assert.equal((await afterExpiry.json()).items.length,30);
 });
+
+test('recipe retrieval operations remain disabled until explicitly enabled',async()=>{
+ const disabled={DB:database(),OWNER_ID:'owner',IMPORTER_TOKEN:token};
+ const enabled={DB:database(),OWNER_ID:'owner',IMPORTER_TOKEN:token,RECIPE_RETRIEVAL_ENABLED:'true'};
+ const search={id:'123e4567-e89b-42d3-a456-426614174300',operation:'recipe.search',arguments:{query:'tomato dip'}};
+ assert.equal(JSON.parse((await rpc(disabled,'worker_request',search)).body.result.content[0].text).error,'invalid request');
+ const disabledTools=(await worker.fetch(request('/mcp','POST',{jsonrpc:'2.0',id:1,method:'tools/list',params:{}},headers),disabled)).json();
+ assert.deepEqual((await disabledTools).result.tools.find(tool=>tool.name==='worker_request').inputSchema.properties.operation.enum,['relay.health']);
+ assert.equal(JSON.parse((await rpc(enabled,'worker_request',search)).body.result.content[0].text).state,'pending');
+ const enabledResponse=await worker.fetch(request('/mcp','POST',{jsonrpc:'2.0',id:1,method:'tools/list',params:{}},headers),enabled);
+ const enabledTools=await enabledResponse.json();
+ assert.deepEqual(enabledTools.result.tools.find(tool=>tool.name==='worker_request').inputSchema.properties.operation.enum,
+  ['relay.health','recipe.search','recipe.get']);
+ const generic={...search,arguments:{query:'tomato dip',limit:100}};
+ assert.equal(JSON.parse((await rpc(enabled,'worker_request',generic)).body.result.content[0].text).error,'invalid request');
+ for(const query of ['!!!','x'.repeat(201),Array.from({length:21},(_,index)=>`term${index}`).join(' ')]) {
+  assert.equal(JSON.parse((await rpc(enabled,'worker_request',{...search,arguments:{query}})).body.result.content[0].text).error,'invalid request');
+ }
+});
+
+test('scheduled TTL cleanup deletes completed recipe results while queues are idle',async()=>{
+ const DB=database(),env={DB,OWNER_ID:'owner',IMPORTER_TOKEN:token};
+ const start=Math.floor(Date.now()/1000),insert=DB.sql.prepare('INSERT INTO relay_requests VALUES (?,?,?,?,?,?,?)');
+ for(let index=0;index<101;index++) {
+  const id=`expired-${index}`;
+  const result=JSON.stringify({ok:true,result:{id:'synthetic-id',revision:1,recipe:{title:'Synthetic recipe'}}});
+  insert.run(id,'recipe.get','{"recipeId":"123e4567-e89b-42d3-a456-426614174300"}','a'.repeat(64),start,start+180,result);
+ }
+ const previousNow=Date.now;
+ Date.now=()=>((start+181)*1000);
+ try {
+  await worker.scheduled({scheduledTime:(start+181)*1000},env);
+  assert.equal(DB.sql.prepare('SELECT count(*) AS n FROM relay_requests WHERE expires_at<=?').get(start+181).n,1);
+  await worker.scheduled({scheduledTime:(start+182)*1000},env);
+ } finally { Date.now=previousNow; }
+ assert.equal(DB.sql.prepare('SELECT count(*) AS n FROM relay_requests').get().n,0);
+});

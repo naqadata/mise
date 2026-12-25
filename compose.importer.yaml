@@ -19,6 +19,7 @@ services:
       MISE_RELAY_ORIGIN: ${MISE_RELAY_ORIGIN:-}
       MISE_SIWC_FILE: /run/mise-secrets/siwc
       MISE_IMPORTER_TOKEN_FILE: /run/mise-secrets/importer-token
+      MISE_ENABLE_RECIPE_RETRIEVAL: ${MISE_ENABLE_RECIPE_RETRIEVAL:-false}
     volumes:
       - type: bind
         source: ${MISE_DB_HOST_DIR:-./.local/db}
