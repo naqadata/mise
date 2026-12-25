@@ -1,11 +1,7 @@
 name: Deploy
 
 on:
-  workflow_run:
-    workflows:
-      - CI
-    types:
-      - completed
+  push:
     branches:
       - main
   workflow_dispatch:
@@ -18,6 +14,7 @@ on:
 permissions:
   actions: read
   contents: read
+  pull-requests: read
 
 concurrency:
   group: mise-production-deploy
@@ -28,11 +25,7 @@ jobs:
     name: deploy production
     if: >-
       success() &&
-      ((github.event_name == 'workflow_run' &&
-        github.event.workflow_run.conclusion == 'success' &&
-        github.event.workflow_run.event == 'push' &&
-        github.event.workflow_run.head_branch == 'main' &&
-        github.event.workflow_run.head_repository.full_name == github.repository) ||
+      (github.event_name == 'push' ||
        (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main')) &&
       vars.MISE_SELF_HOSTED_ENABLED == 'true' &&
       vars.MISE_47_RECOVERY_ACCEPTED == 'true' &&
@@ -41,13 +34,13 @@ jobs:
     environment: production
     timeout-minutes: 20
     env:
-      MISE_TARGET_SHA: ${{ github.event_name == 'workflow_run' && github.event.workflow_run.head_sha || inputs.sha }}
-      MISE_CI_RUN_ID: ${{ github.event_name == 'workflow_run' && github.event.workflow_run.id || '' }}
+      MISE_TARGET_SHA: ${{ github.event_name == 'push' && github.sha || inputs.sha }}
     steps:
       - name: Check out trusted Deploy workflow source
         uses: actions/checkout@v7
         with:
           ref: ${{ github.sha }}
+          fetch-depth: 0
 
       - name: Verify successful trusted CI and current main SHA
         env:
@@ -55,16 +48,12 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          if [[ -n "$MISE_CI_RUN_ID" ]]; then
-            python3 scripts/verify_deployment_ci.py --sha "$MISE_TARGET_SHA" --run-id "$MISE_CI_RUN_ID"
-          else
-            python3 scripts/verify_deployment_ci.py --sha "$MISE_TARGET_SHA"
-          fi
+          python3 scripts/verify_deployment_ci.py --sha "$MISE_TARGET_SHA"
 
       - name: Check out the verified deployment revision
         uses: actions/checkout@v7
         with:
-          ref: ${{ github.event_name == 'workflow_run' && github.event.workflow_run.head_sha || inputs.sha }}
+          ref: ${{ env.MISE_TARGET_SHA }}
           fetch-depth: 0
 
       - name: Prepare pinned deployment SSH access
@@ -75,6 +64,11 @@ jobs:
           MISE_DEPLOY_HOST_KEY: ${{ vars.MISE_DEPLOY_HOST_KEY }}
           MISE_DEPLOY_SSH_KEY: ${{ secrets.MISE_DEPLOY_SSH_KEY }}
         run: python3 scripts/prepare_ci_deploy_ssh.py
+
+      - name: Recheck current main immediately before deployment
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: python3 scripts/verify_deployment_ci.py --sha "$MISE_TARGET_SHA"
 
       - name: Deploy the verified revision
         run: python3 scripts/deploy.py deploy mise-production "$MISE_TARGET_SHA"
