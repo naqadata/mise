@@ -16,8 +16,8 @@ from mise_api.storage import ConflictError, RecipeStore
 ROOT = Path(__file__).resolve().parents[2]
 
 
-def item(policy='review'):
-    payload = json.loads((ROOT / 'contracts/fixture-synthetic-a.json').read_text())
+def item(policy='review', payload=None):
+    payload = payload or json.loads((ROOT / 'contracts/fixture-synthetic-a.json').read_text())
     identity = str(uuid4())
     envelope = {'submissionId': identity, 'duplicatePolicy': policy, 'payload': payload}
     return {'id': identity, 'digest': canonical_digest(payload), 'duplicatePolicy': policy,
@@ -58,6 +58,16 @@ def test_lost_ack_after_commit_replays_without_duplicate(store):
     assert len(store.list(10, 0)) == 1
     assert relay.acks[-1] == (entry['id'], entry['digest'], 'imported')
     assert importer.status(store)['state']['state'] == 'ok'
+
+
+def test_v2_submission_imports_and_preserves_canonical_content(store):
+    payload = json.loads((ROOT / 'contracts/fixture-v2-synthetic.json').read_text())
+    entry = item(payload=payload)
+    relay = FakeRelay([entry])
+    assert importer.sync_once(store, relay) == 1
+    records = store.list(10, 0)
+    assert records[0]['payload'] == payload
+    assert relay.acks == [(entry['id'], entry['digest'], 'imported')]
 
 
 def test_duplicate_review_is_durable_and_explicit(store):

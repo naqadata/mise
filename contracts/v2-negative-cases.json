@@ -1,0 +1,16 @@
+{
+  "base": "fixture-v2-synthetic.json",
+  "cases": [
+    {"name":"concatenation-mismatch","path":"recipe.instructionGroups.0.steps.0.text","value":"Changed without changing content."},
+    {"name":"dangling-ingredient-reference","path":"recipe.instructionGroups.0.steps.0.content.1.ingredientId","value":"missing"},
+    {"name":"duplicate-reference-id","path":"recipe.instructionGroups.0.steps.0.content.3.id","value":"ref-tomato-half"},
+    {"name":"fraction-above-one","path":"recipe.instructionGroups.0.steps.0.content.1.quantity.value","value":{"n":3,"d":2}},
+    {"name":"unreduced-fraction","path":"recipe.instructionGroups.0.steps.0.content.1.quantity.value","value":{"n":2,"d":4}},
+    {"name":"qualitative-fraction","path":"recipe.instructionGroups.0.steps.0.content.1.ingredientId","value":"salt"},
+    {"name":"blank-timer-label","path":"recipe.instructionGroups.0.steps.0.timerSuggestions.0.label","value":"  "},
+    {"name":"zero-timer-duration","path":"recipe.instructionGroups.0.steps.0.timerSuggestions.0.seconds","value":0},
+    {"name":"timer-over-seven-days","path":"recipe.instructionGroups.0.steps.0.timerSuggestions.0.seconds","value":604801},
+    {"name":"duplicate-timer-id","path":"recipe.instructionGroups.0.steps.0.timerSuggestions.1.id","value":"timer-simmer-covered"},
+    {"name":"too-many-timers","path":"recipe.instructionGroups.0.steps.0.timerSuggestions","value":[{"id":"t1","label":"a","seconds":1},{"id":"t2","label":"b","seconds":1},{"id":"t3","label":"c","seconds":1},{"id":"t4","label":"d","seconds":1},{"id":"t5","label":"e","seconds":1},{"id":"t6","label":"f","seconds":1},{"id":"t7","label":"g","seconds":1},{"id":"t8","label":"h","seconds":1},{"id":"t9","label":"i","seconds":1},{"id":"t10","label":"j","seconds":1},{"id":"t11","label":"k","seconds":1}]}
+  ]
+}

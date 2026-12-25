@@ -5,6 +5,7 @@ import canonicalize from 'canonicalize';
 export const MAX_JSON_BYTES = 100 * 1024;
 export const MAX_JSON_DEPTH = 32;
 const validateSchema = validators.recipe;
+const validateSchemaV2 = validators.recipeV2;
 const validateEnvelopeSchema = validators.envelope;
 
 export class ContractError extends Error {}
@@ -91,6 +92,12 @@ function rational(value) {
 }
 function gcd(a, b) { while (b) [a, b] = [b, a % b]; return a; }
 function cmp(left, right) { const [a, b] = rational(left); const [c, d] = rational(right); const delta = a * d - c * b; return delta < 0n ? -1 : delta > 0n ? 1 : 0; }
+function multiply(left, right) {
+  let [n, d] = rational(left); const [factorN, factorD] = rational(right); n *= factorN; d *= factorD;
+  const factor = gcd(n, d); n /= factor; d /= factor;
+  if (n > 1_000_000_000n || d > 1_000_000_000n) throw new ContractError('resolved rational exceeds contract range');
+  return {n:Number(n),d:Number(d)};
+}
 function walk(value, fn) { if (Array.isArray(value)) value.forEach((item) => walk(item, fn)); else if (value && typeof value === 'object') { fn(value); Object.values(value).forEach((item) => walk(item, fn)); } }
 function safeUrl(value, label) {
   let parsed; try { parsed = new URL(value); } catch { throw new ContractError(`${label} is not a valid HTTPS URL`); }
@@ -128,7 +135,8 @@ export function validateRecipe(payload) {
   let encodedSize;
   try { encodedSize = Buffer.byteLength(canonicalize(payload), 'utf8'); } catch { throw new ContractError('payload is not valid interoperable JSON'); }
   if (encodedSize > MAX_JSON_BYTES) throw new ContractError('JSON exceeds 100 KiB');
-  schemaOrThrow(validateSchema, payload, 'schema');
+  const validator = payload?.schemaVersion === 2 ? validateSchemaV2 : validateSchema;
+  schemaOrThrow(validator, payload, 'schema');
   const ingredients = payload.recipe.ingredientGroups.flatMap((group) => group.items);
   const steps = payload.recipe.instructionGroups.flatMap((group) => group.steps);
   if (ingredients.length > 500) throw new ContractError('recipe exceeds 500 aggregate ingredients');
@@ -150,12 +158,54 @@ export function validateRecipe(payload) {
     if (step.duration?.maxSeconds !== undefined && step.duration.minSeconds > step.duration.maxSeconds) throw new ContractError(`duration range is inverted: ${step.id}`);
     for (const temp of step.temperatures ?? []) if (temp.max !== undefined && temp.min > temp.max) throw new ContractError(`temperature range is inverted: ${step.id}`);
   }
+  if (payload.schemaVersion === 2) {
+    const referenceIds = new Set(), timerIds = new Set();
+    for (const step of steps) {
+      if (step.content) {
+        if (step.content.map((part) => part.kind === 'text' ? part.text : part.original).join('') !== step.text) throw new ContractError(`step content must reproduce original text: ${step.id}`);
+        for (const part of step.content) if (part.kind === 'ingredient_quantity') {
+          if (referenceIds.has(part.id) || !ingredientIds.includes(part.ingredientId)) throw new ContractError(`ingredient quantity reference must be unique and resolve: ${step.id}`);
+          referenceIds.add(part.id);
+          if (part.quantity.kind === 'fraction') {
+            if (cmp(part.quantity.value, {n:1,d:1}) > 0) throw new ContractError(`ingredient quantity fraction must not exceed one: ${part.id}`);
+            const ingredient = ingredients.find((item) => item.id === part.ingredientId);
+            if (!['exact','range'].includes(ingredient.measurement.quantity.kind)) throw new ContractError(`partial reference requires numeric ingredient quantity: ${part.id}`);
+          }
+        }
+      }
+      for (const suggestion of step.timerSuggestions ?? []) {
+        if (timerIds.has(suggestion.id)) throw new ContractError(`timer suggestion IDs must be unique: ${suggestion.id}`);
+        timerIds.add(suggestion.id);
+      }
+    }
+  }
   if (payload.provenance.sourceUrl !== undefined) safeUrl(payload.provenance.sourceUrl, 'source URL');
   for (const photo of payload.recipe.photos ?? []) {
     if (photo.kind === 'external_url') safeUrl(photo.reference, 'photo URL');
     else if (/^(?:file:|\/|\\\\|[A-Za-z]:[\\/])/i.test(photo.reference)) throw new ContractError('asset references must be opaque IDs, not paths');
   }
   return payload;
+}
+
+export function resolveQuantityReference(payload, reference) {
+  validateRecipe(payload);
+  if (payload.schemaVersion !== 2 || reference?.kind !== 'ingredient_quantity') throw new ContractError('quantity reference requires a v2 recipe reference');
+  const ingredient = payload.recipe.ingredientGroups.flatMap((group) => group.items).find((item) => item.id === reference.ingredientId);
+  if (!ingredient) throw new ContractError('quantity reference ingredient does not exist');
+  const measurement = structuredClone(ingredient.measurement);
+  if (reference.quantity.kind === 'fraction') {
+    if (measurement.quantity.kind === 'exact') {
+      try { measurement.quantity.value = multiply(measurement.quantity.value, reference.quantity.value); }
+      catch (error) { if (error instanceof ContractError) return {resolved:false,original:reference.original}; throw error; }
+    }
+    else if (measurement.quantity.kind === 'range') {
+      try {
+        measurement.quantity.min = multiply(measurement.quantity.min, reference.quantity.value);
+        measurement.quantity.max = multiply(measurement.quantity.max, reference.quantity.value);
+      } catch (error) { if (error instanceof ContractError) return {resolved:false,original:reference.original}; throw error; }
+    } else throw new ContractError('partial reference requires an exact or range quantity');
+  }
+  return measurement;
 }
 
 export function validateEnvelope(envelope) {

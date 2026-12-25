@@ -2,11 +2,14 @@ import { useEffect, useState } from 'react';
 
 type RecipeDoc = { schemaVersion: 1; provenance: Record<string, unknown>; recipe: Record<string, unknown> & {
   title: string; description?: string; category?: string; tags?: string[]; ingredientGroups: { name?: string; items: { id: string; name: string; display: string; measurement: Record<string, unknown>; optional: boolean; [key: string]: unknown }[] }[];
-  instructionGroups: { name?: string; steps: { id: string; text: string; [key: string]: unknown }[] }[]; notes?: { kind: 'tip' | 'storage' | 'variation' | 'substitution' | 'other'; text: string }[];
+  instructionGroups: { name?: string; steps: { id: string; text: string; content?: unknown[]; timerSuggestions?: { id: string; label: string; seconds: number }[]; [key: string]: unknown }[] }[]; notes?: { kind: 'tip' | 'storage' | 'variation' | 'substitution' | 'other'; text: string }[];
 } };
 type RecordData = { id: string; revision: number; payload: RecipeDoc };
 type Taxonomy = { categories: string[]; tags: string[] };
 type Measure = { quantity: { kind: 'unspecified' | 'qualitative' | 'exact' | 'range'; text?: string; value?: { n: number; d: number }; min?: { n: number; d: number }; max?: { n: number; d: number } }; unit?: string; unitText?: string; approximate: boolean };
+type StepContentPart = { kind: 'text'; text: string } | { kind: 'ingredient_quantity'; id: string; ingredientId: string; original: string; quantity: { kind: 'full' } | { kind: 'fraction'; value: { n: number; d: number } } };
+type TimerSuggestion = { id: string; label: string; seconds: number };
+type EditableStep = { id: string; text: string; content?: StepContentPart[]; timerSuggestions?: TimerSuggestion[]; [key: string]: unknown };
 const units = ['g','kg','mg','oz_mass','lb','ml','l','tsp_us','tbsp_us','cup_us','fl_oz_us','pt_us','qt_us','gal_us','count','clove','leaf','can','package','slice','stick','pinch','dash','serving','portion','item','loaf','batch','other'];
 
 function MeasurementFields({ value, onChange }: { value: Measure; onChange: (next: Measure) => void }) {
@@ -28,6 +31,120 @@ const freshRecipe = (): RecipeDoc => ({ schemaVersion: 1, provenance: { source: 
 } });
 const inputStyle = { display: 'block', width: '100%', marginTop: 6, padding: '11px 12px', border: '1px solid var(--stone)', borderRadius: 6, background: 'var(--surface)', color: 'var(--ink)', font: 'inherit' } as const;
 
+function StepContentEditor({ step, index, ingredientNames, onApply, onRemove, onMoveUp, onPendingChange }: { step: EditableStep; index: number; ingredientNames: Map<string, string>; onApply: (next: EditableStep) => void; onRemove: () => void; onMoveUp: () => void; onPendingChange: (pending: boolean) => void }) {
+  const [draft, setDraft] = useState(step.text);
+  const [timers, setTimers] = useState<TimerSuggestion[]>(step.timerSuggestions || []);
+  const [resolution, setResolution] = useState<{ text: string; content?: StepContentPart[]; unmatched: string[]; retained: Array<{ reference: Extract<StepContentPart, {kind:'ingredient_quantity'}>; ingredientName: string; keep: boolean; contextChanged: boolean }> } | null>(null);
+  const changed = draft !== step.text;
+  function review() {
+    const references = (step.content || []).filter((part): part is Extract<StepContentPart, {kind:'ingredient_quantity'}> => part.kind === 'ingredient_quantity');
+    const source = step.text;
+    const sourceOffsets = new Map<string, number>();
+    let sourceCursor = 0;
+    for (const part of step.content || []) {
+      if (part.kind === 'ingredient_quantity') {
+        sourceOffsets.set(part.id, sourceCursor);
+        sourceCursor += part.original.length;
+      } else sourceCursor += part.text.length;
+    }
+    const alphanumeric = /[\p{L}\p{N}]/u;
+    const occurrences = (value: string) => {
+      const positions: number[] = [];
+      let from = 0;
+      while (from <= draft.length - value.length) {
+        const position = draft.indexOf(value, from);
+        if (position < 0) break;
+        const end = position + value.length;
+        const leftJoined = alphanumeric.test(value[0]) && position > 0 && alphanumeric.test(draft[position - 1]);
+        const rightJoined = alphanumeric.test(value[value.length - 1]) && end < draft.length && alphanumeric.test(draft[end]);
+        if (!leftJoined && !rightJoined) positions.push(position);
+        from = position + Math.max(1, value.length);
+      }
+      return positions;
+    };
+    const neighbor = (text: string, position: number, side: 'left' | 'right') => {
+      const segment = side === 'left' ? text.slice(0, position) : text.slice(position);
+      const words = [...segment.matchAll(/[\p{L}\p{N}]+/gu)];
+      return (side === 'left' ? words.at(-1)?.[0] : words[0]?.[0])?.normalize('NFKC').toLocaleLowerCase('en-US') || '';
+    };
+    const matches: Array<{ position: number; reference: Extract<StepContentPart, {kind:'ingredient_quantity'}>; contextChanged: boolean }> = [];
+    const unmatched: string[] = [];
+    const byOriginal = new Map<string, typeof references>();
+    for (const reference of references) byOriginal.set(reference.original, [...(byOriginal.get(reference.original) || []), reference]);
+    for (const [original, groupedReferences] of byOriginal) {
+      const positions = occurrences(original);
+      if (groupedReferences.length === 1 && positions.length === 1) {
+        const reference = groupedReferences[0];
+        const sourcePosition = sourceOffsets.get(reference.id) ?? 0;
+        const contextChanged = neighbor(source, sourcePosition, 'left') !== neighbor(draft, positions[0], 'left')
+          || neighbor(source, sourcePosition + original.length, 'right') !== neighbor(draft, positions[0] + original.length, 'right');
+        matches.push({ position: positions[0], reference, contextChanged });
+        continue;
+      }
+      const assigned = new Set<number>();
+      for (const reference of groupedReferences) {
+        const sourcePosition = sourceOffsets.get(reference.id) ?? 0;
+        const prefix = source.slice(Math.max(0, sourcePosition - 32), sourcePosition);
+        const suffix = source.slice(sourcePosition + original.length, sourcePosition + original.length + 32);
+        const anchored = positions.filter(position => draft.slice(Math.max(0, position - prefix.length), position) === prefix
+          && draft.slice(position + original.length, position + original.length + suffix.length) === suffix);
+        const position = anchored.length === 1 && !assigned.has(anchored[0]) ? anchored[0] : undefined;
+        if (position === undefined) unmatched.push(reference.id);
+        else { assigned.add(position); matches.push({ position, reference, contextChanged: false }); }
+      }
+    }
+    matches.sort((a, b) => a.position - b.position);
+    let cursor = 0; const content: StepContentPart[] = [];
+    const retained: Array<{ reference: Extract<StepContentPart, {kind:'ingredient_quantity'}>; ingredientName: string; keep: boolean; contextChanged: boolean }> = [];
+    for (const match of matches) {
+      if (match.position < cursor) { unmatched.push(match.reference.id); continue; }
+      if (match.position > cursor) content.push({ kind: 'text', text: draft.slice(cursor, match.position) });
+      content.push(match.reference); cursor = match.position + match.reference.original.length;
+      retained.push({ reference: match.reference, ingredientName: ingredientNames.get(match.reference.ingredientId) || match.reference.ingredientId, keep: !match.contextChanged, contextChanged: match.contextChanged });
+    }
+    if (cursor < draft.length) content.push({ kind: 'text', text: draft.slice(cursor) });
+    const nextContent: StepContentPart[] | undefined = step.content ? (content.length ? content : [{ kind: 'text', text: draft }]) : undefined;
+    setResolution({ text: draft, content: nextContent, unmatched, retained });
+  }
+  function apply() {
+    if (!resolution) return;
+    const retainedIds = new Set(resolution.retained.filter(item => item.keep).map(item => item.reference.id));
+    const content = resolution.content?.reduce<StepContentPart[]>((result, part) => {
+      const next = part.kind === 'ingredient_quantity' && !retainedIds.has(part.id) ? { kind: 'text' as const, text: part.original } : part;
+      const previous = result.at(-1);
+      if (next.kind === 'text' && previous?.kind === 'text') previous.text += next.text;
+      else result.push(next);
+      return result;
+    }, []);
+    onApply({ ...step, text: resolution.text, ...(content ? { content } : {}), timerSuggestions: timers });
+    onPendingChange(false);
+    setResolution(null);
+  }
+  function updateTimer(index: number, update: (timer: TimerSuggestion) => TimerSuggestion) {
+    setTimers(old => { const next = old.map((item, i) => i === index ? update(item) : item); onApply({ ...step, timerSuggestions: next }); return next; });
+  }
+  function removeTimer(index: number) {
+    setTimers(old => { const next = old.filter((_, i) => i !== index); onApply({ ...step, timerSuggestions: next }); return next; });
+  }
+  return <div className="editor-row editor-step editor-step-review">
+    <label>Step {index + 1}<textarea required maxLength={4000} style={inputStyle} value={draft} onChange={event => {
+      const text = event.target.value;
+      setDraft(text); setResolution(null);
+      const hasReferences = !!step.content?.some(part => part.kind === 'ingredient_quantity');
+      const needsReview = text !== step.text && !!(hasReferences || step.timerSuggestions?.length);
+      onPendingChange(needsReview);
+      if (!needsReview && !(hasReferences && text === step.text)) onApply({ ...step, text, ...(step.content ? { content: [{ kind: 'text', text }] } : {}) });
+    }} /></label>
+    {changed && <button type="button" className="secondary" onClick={review}>Review instruction changes</button>}
+    {step.timerSuggestions?.length ? <fieldset className="timer-suggestion-editor"><legend>Timer suggestions{changed ? ' · review after instruction change' : ''}</legend>
+      {timers.map((timer, ti) => <div className="editor-row" key={timer.id}><label>Label<input maxLength={120} value={timer.label} onChange={event => updateTimer(ti, item => ({ ...item, label: event.target.value }))} /></label><label>Seconds<input type="number" min={1} max={604800} value={timer.seconds} onChange={event => updateTimer(ti, item => ({ ...item, seconds: Number(event.target.value) }))} /></label><button type="button" className="secondary" onClick={() => removeTimer(ti)}>Remove suggestion</button></div>)}
+      <p className="editor-hint">Suggestions are recipe data. Editing an instruction may make them stale; review the label and duration before saving.</p>
+    </fieldset> : null}
+    {resolution && <section className="step-resolution" role="group" aria-label="Resolve instruction changes"><p>Review the changed instruction and each proposed quantity link. Uncheck a link to keep its readable text without the structured reference. Timer suggestions above are ready for review.{resolution.unmatched.length ? ` ${resolution.unmatched.length} reference${resolution.unmatched.length === 1 ? '' : 's'} could not be matched and will remain as ordinary text.` : ''}</p>{resolution.retained.map(item => <label className="reference-choice" key={item.reference.id}><input type="checkbox" checked={item.keep} onChange={event => setResolution(current => current ? { ...current, retained: current.retained.map(value => value.reference.id === item.reference.id ? { ...value, keep: event.target.checked } : value) } : current)} /><span><strong>Keep structured reference to {item.ingredientName}</strong><br />{item.reference.original}{item.contextChanged && <small>Nearby wording changed; confirm this quantity still refers to {item.ingredientName}.</small>}</span></label>)}<button type="button" onClick={apply}>Apply reviewed changes</button><button type="button" className="secondary" onClick={() => { setDraft(step.text); setTimers(step.timerSuggestions || []); setResolution(null); onPendingChange(false); }}>Cancel changes</button></section>}
+    <div className="actions"><button type="button" className="secondary" aria-label={`Move step ${index + 1} up`} disabled={index === 0} onClick={onMoveUp}>↑</button><button type="button" className="secondary" onClick={onRemove}>Remove</button></div>
+  </div>;
+}
+
 export function RecipeEditor({ id, duplicateId, onCancel, onSaved }: { id?: string; duplicateId?: string; onCancel: () => void; onSaved: (id: string) => void }) {
   const [doc, setDoc] = useState<RecipeDoc>(() => freshRecipe());
   const [revision, setRevision] = useState<number>();
@@ -35,6 +152,8 @@ export function RecipeEditor({ id, duplicateId, onCancel, onSaved }: { id?: stri
   const [loadFailed, setLoadFailed] = useState(false);
   const [duplicate, setDuplicate] = useState<{ submissionId: string; payload: RecipeDoc; title: string } | null>(null);
   const [busy, setBusy] = useState(false);
+  const [pendingInstructionReviews, setPendingInstructionReviews] = useState<Set<string>>(() => new Set());
+  const [editorEpoch, setEditorEpoch] = useState(0);
   const [error, setError] = useState('');
   const [taxonomy, setTaxonomy] = useState<Taxonomy>({ categories: [], tags: [] });
   const [tagsText, setTagsText] = useState('');
@@ -60,7 +179,7 @@ export function RecipeEditor({ id, duplicateId, onCancel, onSaved }: { id?: stri
     return () => { active = false; };
   }, [id, duplicateId]);
 
-  const dirty = JSON.stringify(doc) !== baseline || tagsText !== (doc.recipe.tags || []).join(', ') || notesText !== (doc.recipe.notes || []).map(note => note.text).join('\n');
+  const dirty = pendingInstructionReviews.size > 0 || JSON.stringify(doc) !== baseline || tagsText !== (doc.recipe.tags || []).join(', ') || notesText !== (doc.recipe.notes || []).map(note => note.text).join('\n');
   function leave() { if (!dirty || window.confirm('Discard your unsaved recipe changes?')) onCancel(); }
   async function save(event: React.FormEvent) {
     event.preventDefault(); setError(''); setConflict(false);
@@ -126,7 +245,7 @@ export function RecipeEditor({ id, duplicateId, onCancel, onSaved }: { id?: stri
       const latest = await response.json() as RecordData;
       setDoc(structuredClone(latest.payload)); setRevision(latest.revision);
       setTagsText(latest.payload.recipe.tags?.join(', ') || ''); setNotesText((latest.payload.recipe.notes || []).map(note => note.text).join('\n'));
-      setBaseline(JSON.stringify(latest.payload)); setConflict(false); setError('');
+      setBaseline(JSON.stringify(latest.payload)); setPendingInstructionReviews(new Set()); setEditorEpoch(value => value + 1); setConflict(false); setError('');
     } catch (reason) { setError(reason instanceof Error ? reason.message : 'The latest recipe could not be loaded.'); }
     finally { setBusy(false); }
   }
@@ -135,6 +254,7 @@ export function RecipeEditor({ id, duplicateId, onCancel, onSaved }: { id?: stri
   if (loadFailed) return <section className="detail-message" role="alert"><h2>Recipe unavailable</h2><p>{error}</p><button onClick={onCancel}>{duplicateId ? 'Back to recipe' : 'Back to cookbook'}</button></section>;
   const groups = doc.recipe.ingredientGroups;
   const instructionGroups = doc.recipe.instructionGroups;
+  const ingredientNames = new Map(groups.flatMap(group => group.items.map(item => [item.id, item.name] as const)));
   return <form className="recipe-editor" onSubmit={save} aria-busy={busy}>
     <button type="button" className="detail-back" onClick={leave}>← Cancel</button>
     <p className="eyebrow">RECIPE EDITOR</p><h1>{id ? 'Edit recipe' : duplicateId ? 'Duplicate recipe' : 'New recipe'}</h1>
@@ -155,10 +275,11 @@ export function RecipeEditor({ id, duplicateId, onCancel, onSaved }: { id?: stri
       <button type="button" className="secondary" onClick={() => setRecipe(recipe => ({ ...recipe, ingredientGroups: [...recipe.ingredientGroups, { name: '', items: [{ id: crypto.randomUUID(), name: '', display: '', measurement: { quantity: { kind: 'unspecified' }, approximate: false }, optional: false }] }] }))}>Add ingredient group</button>
     </fieldset>
     <fieldset className="editor-card" disabled={!!duplicate || busy}><legend>Instructions</legend>{instructionGroups.map((group, gi) => <section className="editable-group" key={`s-${gi}`}><label>Group name<input style={inputStyle} value={group.name || ''} onChange={event => setRecipe(recipe => ({ ...recipe, instructionGroups: recipe.instructionGroups.map((value, i) => i === gi ? { ...value, name: event.target.value || undefined } : value) }))} /></label>
-      {group.steps.map((step, si) => <div className="editor-row editor-step" key={step.id}><label>Step {si + 1}<textarea required maxLength={4000} style={inputStyle} value={step.text} onChange={event => setRecipe(recipe => ({ ...recipe, instructionGroups: recipe.instructionGroups.map((value, i) => i === gi ? { ...value, steps: value.steps.map((entry, j) => j === si ? { ...entry, text: event.target.value } : entry) } : value) }))} /></label><button type="button" className="secondary" aria-label={`Move step ${si + 1} up`} disabled={si === 0} onClick={() => setRecipe(recipe => ({ ...recipe, instructionGroups: recipe.instructionGroups.map((value, i) => { if (i !== gi) return value; const next = [...value.steps]; [next[si - 1], next[si]] = [next[si], next[si - 1]]; return { ...value, steps: next }; }) }))}>↑</button><button type="button" className="secondary" aria-label={`Remove step ${si + 1}`} onClick={() => setRecipe(recipe => ({ ...recipe, instructionGroups: recipe.instructionGroups.map((value, i) => i === gi ? { ...value, steps: value.steps.filter((_, j) => j !== si) } : value) }))}>Remove</button></div>)}
+      {group.steps.map((step, si) => <StepContentEditor key={`${editorEpoch}-${step.id}`} step={step as EditableStep} index={si} ingredientNames={ingredientNames} onPendingChange={pending => setPendingInstructionReviews(current => { const next = new Set(current); if (pending) next.add(step.id); else next.delete(step.id); return next; })} onApply={next => setRecipe(recipe => ({ ...recipe, instructionGroups: recipe.instructionGroups.map((value, i) => i === gi ? { ...value, steps: value.steps.map((entry, j) => j === si ? next : entry) } : value) }))} onMoveUp={() => setRecipe(recipe => ({ ...recipe, instructionGroups: recipe.instructionGroups.map((value, i) => { if (i !== gi) return value; const next = [...value.steps]; [next[si - 1], next[si]] = [next[si], next[si - 1]]; return { ...value, steps: next }; }) }))} onRemove={() => { setPendingInstructionReviews(current => { const next = new Set(current); next.delete(step.id); return next; }); setRecipe(recipe => ({ ...recipe, instructionGroups: recipe.instructionGroups.map((value, i) => i === gi ? { ...value, steps: value.steps.filter((_, j) => j !== si) } : value) })); }} />)}
       <button type="button" className="secondary" onClick={() => setRecipe(recipe => ({ ...recipe, instructionGroups: recipe.instructionGroups.map((value, i) => i === gi ? { ...value, steps: [...value.steps, { id: crypto.randomUUID(), text: '' }] } : value) }))}>Add step</button>
     </section>)}<button type="button" className="secondary" onClick={() => setRecipe(recipe => ({ ...recipe, instructionGroups: [...recipe.instructionGroups, { name: '', steps: [{ id: crypto.randomUUID(), text: '' }] }] }))}>Add instruction group</button></fieldset>
     <fieldset className="editor-card" disabled={!!duplicate || busy}><legend>Personal notes</legend><label>Notes, one per line<textarea style={inputStyle} rows={5} value={notesText} onChange={event => setNotesText(event.target.value)} /></label></fieldset>
-    <div className="actions"><button type="submit" disabled={busy || !!duplicate}>{busy ? 'Saving…' : id ? 'Save changes' : 'Create recipe'}</button><button type="button" className="secondary" disabled={busy} onClick={leave}>Cancel</button></div>
+    {pendingInstructionReviews.size > 0 && <p className="editor-error" role="status">Review or cancel changed instructions before saving.</p>}
+    <div className="actions"><button type="submit" disabled={busy || !!duplicate || pendingInstructionReviews.size > 0}>{busy ? 'Saving…' : id ? 'Save changes' : 'Create recipe'}</button><button type="button" className="secondary" disabled={busy} onClick={leave}>Cancel</button></div>
   </form>;
 }

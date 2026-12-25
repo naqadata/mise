@@ -7,6 +7,7 @@ import { DatabaseSync } from 'node:sqlite';
 import worker from './worker.mjs';
 import { canonicalDigest } from './contract.mjs';
 const fixture = JSON.parse(readFileSync(new URL('../contracts/fixture-envelope-synthetic.json',import.meta.url)));
+const fixtureV2 = JSON.parse(readFileSync(new URL('../contracts/fixture-envelope-v2-synthetic.json',import.meta.url)));
 function database(path = ':memory:', initialize = true) {
  const sql = new DatabaseSync(path); if (initialize) for (const file of ['0000_overrated_ultron.sql','0001_fair_silver_surfer.sql','0002_lovely_masked_marvel.sql','0003_remove_relay_requests.sql']) sql.exec(readFileSync(new URL(`./drizzle/${file}`,import.meta.url),'utf8'));
  return { sql, prepare(query) { return {bind(...args) { const stmt=sql.prepare(query); return {async run(){return stmt.run(...args)},async first(){return stmt.get(...args) ?? null},async all(){return {results:stmt.all(...args)}}};}};}};
@@ -29,6 +30,16 @@ test('auth separation, replay, conflict, poll and idempotent acknowledgement',as
  ack.digest=receipt.digest; assert.equal((await worker.fetch(request('/api/importer/ack','POST',ack,machine),env)).status,200);
  assert.equal((await worker.fetch(request('/api/importer/ack','POST',ack,machine),env)).status,200);
  assert.equal(DB.sql.prepare('SELECT envelope FROM submissions').get().envelope,null);
+});
+test('v2 exact preview approval queues and returns the unchanged payload to the importer',async()=>{
+ const DB=database(),env={DB,OWNER_ID:'owner',IMPORTER_TOKEN:token};
+ const preview=await rpc(env,'preview',fixtureV2); const snapshot=JSON.parse(preview.body.result.content[0].text);
+ assert.equal(snapshot.payload.schemaVersion,2);
+ assert.deepEqual(snapshot.payload,fixtureV2.payload);
+ const queued=await rpc(env,'submit',{...fixtureV2,previewToken:snapshot.previewToken});
+ assert.equal(JSON.parse(queued.body.result.content[0].text).state,'queued');
+ const polled=await worker.fetch(request('/api/importer/pending','GET',undefined,{'x-mise-importer-token':token}),env);
+ assert.deepEqual((await polled.json()).items[0].envelope.payload,fixtureV2.payload);
 });
 test('receipt cap reserves acknowledgement capacity',async()=>{
  const DB=database(),env={DB,OWNER_ID:'owner',IMPORTER_TOKEN:token}; let a=await rpc(env,'submit',fixture), receipt=JSON.parse(a.body.result.content[0].text);

@@ -11,12 +11,14 @@ from mise_api.contract import (
     canonical_digest,
     normalize_rationals,
     parse_json,
+    resolve_quantity_reference,
     validate_envelope,
     validate_recipe,
 )
 
 ROOT = Path(__file__).resolve().parents[2]
 SCHEMA = json.loads((ROOT / "contracts/recipe-v1.schema.json").read_text())
+SCHEMA_V2 = json.loads((ROOT / "contracts/recipe-v2.schema.json").read_text())
 FIXTURE = json.loads((ROOT / "contracts/fixture-synthetic-a.json").read_text())
 POC_DIR = ROOT / "research/m0/poc/mise6-local-importer"
 POC_SCHEMA = json.loads((POC_DIR / "recipe.schema.json").read_text())
@@ -29,6 +31,9 @@ POSITIVE = [json.loads((ROOT / "contracts" / name).read_text()) for name in (
     "fixture-synthetic-b.json",
     "fixture-synthetic-c.json",
 )]
+V2_FIXTURE = json.loads((ROOT / "contracts/fixture-v2-synthetic.json").read_text())
+V2_ENVELOPE = json.loads((ROOT / "contracts/fixture-envelope-v2-synthetic.json").read_text())
+V2_NEGATIVE = json.loads((ROOT / "contracts/v2-negative-cases.json").read_text())
 
 
 def test_sanitized_synthetic_fixture_matches_m0_schema() -> None:
@@ -45,6 +50,23 @@ def test_preserved_poc_schema_and_fixture_match_contract() -> None:
     )
 
     assert not errors, "\n".join(error.message for error in errors)
+
+
+def test_submission_v2_schema_tracks_authoritative_v2_step_definition() -> None:
+    submission = json.loads((ROOT / "contracts/submission-v1.schema.json").read_text())
+    def namespaced(value: object) -> object:
+        if isinstance(value, dict):
+            result = {key: namespaced(item) for key, item in value.items()}
+            ref = result.get("$ref")
+            if isinstance(ref, str) and ref.startswith("#/$defs/"):
+                result["$ref"] = ref + "V2"
+            return result
+        if isinstance(value, list):
+            return [namespaced(item) for item in value]
+        return value
+
+    for name, definition in SCHEMA_V2["$defs"].items():
+        assert submission["$defs"][f"{name}V2"] == namespaced(definition), name
 
 
 def test_poc_harness_requires_explicit_network_opt_in() -> None:
@@ -76,6 +98,67 @@ def _set_path(value: dict, path: str, replacement: object, remove: bool = False)
 
 def test_submission_envelope_is_valid() -> None:
     assert validate_envelope(ENVELOPE) == ENVELOPE
+
+
+def test_shared_v2_conformance_fixture_validates_and_allows_repeated_references() -> None:
+    assert validate_recipe(V2_FIXTURE) == V2_FIXTURE
+    assert validate_envelope(V2_ENVELOPE) == V2_ENVELOPE
+    candidate = copy.deepcopy(V2_FIXTURE)
+    step = candidate["recipe"]["instructionGroups"][0]["steps"][0]
+    reference = next(part for part in step["content"] if part["kind"] == "ingredient_quantity")
+    duplicate = copy.deepcopy(reference)
+    duplicate["id"] = "ref-tomato-repeat"
+    step["content"].extend([{"kind": "text", "text": " and "}, duplicate])
+    step["text"] = "".join(part.get("text", part.get("original", "")) for part in step["content"])
+    assert validate_recipe(candidate) == candidate
+    references = [part for part in step["content"] if part["kind"] == "ingredient_quantity"]
+    resolved = resolve_quantity_reference(V2_FIXTURE, references[0])
+    assert resolved["quantity"] == {"kind": "exact", "value": {"n": 1, "d": 2}}
+    ranged = resolve_quantity_reference(V2_FIXTURE, references[1])
+    assert ranged["quantity"] == {"kind": "range", "min": {"n": 30, "d": 1}, "max": {"n": 40, "d": 1}}
+
+
+@pytest.mark.parametrize("version", [[], {}, True, False])
+def test_malformed_schema_versions_are_controlled_contract_errors(version: object) -> None:
+    candidate = copy.deepcopy(V2_FIXTURE)
+    candidate["schemaVersion"] = version
+    with pytest.raises(ContractError):
+        validate_recipe(candidate)
+
+
+@pytest.mark.parametrize(("fixture", "version"), [(FIXTURE, 1), (V2_FIXTURE, 2)])
+def test_integral_decimal_schema_versions_match_javascript_json_number_semantics(
+    fixture: dict, version: int
+) -> None:
+    candidate = copy.deepcopy(fixture)
+    candidate["schemaVersion"] = float(version)
+    parsed = parse_json(json.dumps(candidate))
+    assert parsed["schemaVersion"] == float(version)
+    assert validate_recipe(parsed) == parsed
+
+
+def test_integer_valued_float_rational_matches_javascript_integer_semantics() -> None:
+    candidate = copy.deepcopy(V2_FIXTURE)
+    candidate["recipe"]["ingredientGroups"][0]["items"][0]["measurement"]["quantity"]["value"]["n"] = 1.0
+    assert validate_recipe(candidate) == candidate
+
+
+@pytest.mark.parametrize("case", V2_NEGATIVE["cases"], ids=lambda case: case["name"])
+def test_shared_v2_negative_conformance_cases(case: dict) -> None:
+    candidate = copy.deepcopy(V2_FIXTURE)
+    _set_path(candidate, case["path"], case["value"], case.get("op") == "remove")
+    with pytest.raises(ContractError):
+        validate_recipe(candidate)
+
+
+def test_quantity_resolution_falls_back_identically_when_fraction_exceeds_contract_bounds() -> None:
+    candidate = copy.deepcopy(V2_FIXTURE)
+    ingredient = next(item for group in candidate["recipe"]["ingredientGroups"] for item in group["items"] if item["id"] == "tomato")
+    ingredient["measurement"]["quantity"]["value"] = {"n": 1, "d": 999999929}
+    step = candidate["recipe"]["instructionGroups"][0]["steps"][0]
+    reference = next(part for part in step["content"] if part["kind"] == "ingredient_quantity")
+    reference["quantity"]["value"] = {"n": 1, "d": 999999937}
+    assert resolve_quantity_reference(candidate, reference) == {"resolved": False, "original": reference["original"]}
 
 
 @pytest.mark.parametrize("field,value", [("submissionId", "not-a-uuid"), ("payload.provenance.extractedAt", "2026-13-45T25:61:00Z")])

@@ -23,7 +23,10 @@ MAX_JSON_DEPTH = 32
 MAX_INGREDIENTS = 500
 MAX_STEPS = 500
 MAX_SAFE_INTEGER = 2**53 - 1
-SCHEMA = json.loads((ROOT / "contracts/recipe-v1.schema.json").read_text(encoding="utf-8"))
+SCHEMAS = {
+    1: json.loads((ROOT / "contracts/recipe-v1.schema.json").read_text(encoding="utf-8")),
+    2: json.loads((ROOT / "contracts/recipe-v2.schema.json").read_text(encoding="utf-8")),
+}
 ENVELOPE_SCHEMA = json.loads((ROOT / "contracts/submission-v1.schema.json").read_text(encoding="utf-8"))
 _format_checker = FormatChecker()
 
@@ -44,9 +47,10 @@ def _is_rfc3339(value: Any) -> bool:
     return True
 
 
-_recipe_validator = Draft202012Validator(SCHEMA, format_checker=_format_checker)
+_recipe_validators = {version: Draft202012Validator(schema, format_checker=_format_checker) for version, schema in SCHEMAS.items()}
 _envelope_validator = Draft202012Validator(ENVELOPE_SCHEMA, format_checker=_format_checker)
-Draft202012Validator.check_schema(SCHEMA)
+for schema in SCHEMAS.values():
+    Draft202012Validator.check_schema(schema)
 Draft202012Validator.check_schema(ENVELOPE_SCHEMA)
 
 
@@ -124,7 +128,7 @@ def _check_encoded_size(value: Any) -> None:
 
 def _walk_rationals(value: Any):
     if isinstance(value, dict):
-        if set(value) == {"n", "d"} and all(type(value[k]) is int for k in ("n", "d")):
+        if set(value) == {"n", "d"} and all(_integer_number(value[k]) for k in ("n", "d")):
             yield value
         for child in value.values():
             yield from _walk_rationals(child)
@@ -137,6 +141,9 @@ def normalize_rationals(payload: dict[str, Any]) -> dict[str, Any]:
     """Return an explicit draft copy with each rational reduced by its GCD."""
     result = copy.deepcopy(payload)
     for rational in _walk_rationals(result):
+        if not all(_integer_number(rational[key]) for key in ("n", "d")):
+            raise ContractError("rational numerator and denominator must be integers")
+        rational["n"], rational["d"] = int(rational["n"]), int(rational["d"])
         if rational["n"] <= 0 or rational["d"] <= 0:
             raise ContractError("rational numerator and denominator must be positive")
         factor = math.gcd(rational["n"], rational["d"])
@@ -145,10 +152,47 @@ def normalize_rationals(payload: dict[str, Any]) -> dict[str, Any]:
     return result
 
 
-def _fraction(rational: dict[str, int]) -> Fraction:
-    if math.gcd(rational["n"], rational["d"]) != 1:
+def _integer_number(value: Any) -> bool:
+    return type(value) is int or (type(value) is float and math.isfinite(value) and value.is_integer())
+
+
+def _fraction(rational: dict[str, int | float]) -> Fraction:
+    if not all(_integer_number(rational.get(key)) for key in ("n", "d")):
+        raise ContractError("rational numerator and denominator must be integers")
+    numerator, denominator = int(rational["n"]), int(rational["d"])
+    if numerator <= 0 or denominator <= 0:
+        raise ContractError("rational numerator and denominator must be positive")
+    if math.gcd(numerator, denominator) != 1:
         raise ContractError("rational must be reduced before approval")
-    return Fraction(rational["n"], rational["d"])
+    return Fraction(numerator, denominator)
+
+
+def resolve_quantity_reference(payload: dict[str, Any], reference: dict[str, Any]) -> dict[str, Any]:
+    """Resolve an authored full/fraction reference without rounding or unit conversion."""
+    validate_recipe(payload)
+    if payload["schemaVersion"] != 2 or reference.get("kind") != "ingredient_quantity":
+        raise ContractError("quantity reference requires a v2 recipe reference")
+    ingredient = next((item for group in payload["recipe"]["ingredientGroups"] for item in group["items"] if item["id"] == reference.get("ingredientId")), None)
+    if ingredient is None:
+        raise ContractError("quantity reference ingredient does not exist")
+    measurement = copy.deepcopy(ingredient["measurement"])
+    if reference["quantity"]["kind"] == "fraction":
+        factor = _fraction(reference["quantity"]["value"])
+        quantity = measurement["quantity"]
+        if quantity["kind"] == "exact":
+            value = _fraction(quantity["value"]) * factor
+            if value.numerator > 1_000_000_000 or value.denominator > 1_000_000_000:
+                return {"resolved": False, "original": reference["original"]}
+            quantity["value"] = {"n": value.numerator, "d": value.denominator}
+        elif quantity["kind"] == "range":
+            for bound in ("min", "max"):
+                value = _fraction(quantity[bound]) * factor
+                if value.numerator > 1_000_000_000 or value.denominator > 1_000_000_000:
+                    return {"resolved": False, "original": reference["original"]}
+                quantity[bound] = {"n": value.numerator, "d": value.denominator}
+        else:
+            raise ContractError("partial reference requires an exact or range quantity")
+    return measurement
 
 
 def _validate_url(value: str, label: str) -> None:
@@ -167,7 +211,11 @@ def _validate_url(value: str, label: str) -> None:
 def validate_recipe(payload: Any) -> dict[str, Any]:
     _check_tree(payload)
     _check_encoded_size(payload)
-    errors = sorted(_recipe_validator.iter_errors(payload), key=lambda error: list(error.absolute_path))
+    version = payload.get("schemaVersion") if isinstance(payload, dict) else None
+    validator = _recipe_validators.get(int(version)) if _integer_number(version) else None
+    if validator is None:
+        raise ContractError("unsupported recipe schema version")
+    errors = sorted(validator.iter_errors(payload), key=lambda error: list(error.absolute_path))
     if errors:
         raise ContractError("schema: " + "; ".join(error.message for error in errors[:8]))
     recipe = payload["recipe"]
@@ -206,6 +254,30 @@ def validate_recipe(payload: Any) -> dict[str, Any]:
         for temperature in step.get("temperatures", []):
             if "max" in temperature and temperature["min"] > temperature["max"]:
                 raise ContractError(f"temperature range is inverted: {step['id']}")
+    if version == 2:
+        reference_ids: set[str] = set()
+        timer_ids: set[str] = set()
+        for step in steps:
+            if "content" in step:
+                if "".join(part.get("text", part.get("original", "")) for part in step["content"]) != step["text"]:
+                    raise ContractError(f"step content must reproduce original text: {step['id']}")
+                for part in step["content"]:
+                    if part["kind"] != "ingredient_quantity":
+                        continue
+                    if part["id"] in reference_ids or part["ingredientId"] not in set(ingredient_ids):
+                        raise ContractError(f"ingredient quantity reference must be unique and resolve: {step['id']}")
+                    reference_ids.add(part["id"])
+                    if part["quantity"]["kind"] == "fraction":
+                        fraction = part["quantity"]["value"]
+                        if _fraction(fraction) > 1:
+                            raise ContractError(f"ingredient quantity fraction must not exceed one: {part['id']}")
+                        measurement = next(item["measurement"] for item in ingredients if item["id"] == part["ingredientId"])
+                        if measurement["quantity"]["kind"] not in ("exact", "range"):
+                            raise ContractError(f"partial reference requires numeric ingredient quantity: {part['id']}")
+            for suggestion in step.get("timerSuggestions", []):
+                if suggestion["id"] in timer_ids:
+                    raise ContractError(f"timer suggestion IDs must be unique: {suggestion['id']}")
+                timer_ids.add(suggestion["id"])
     for field in ("sourceUrl",):
         if field in payload["provenance"]:
             _validate_url(payload["provenance"][field], field)

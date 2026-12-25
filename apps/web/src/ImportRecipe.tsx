@@ -2,8 +2,10 @@ import { Button, Card, Loading, Notice } from './components/ui';
 import { useState } from 'react';
 
 type Group<T> = { name?: string } & T;
-type Recipe = { title: string; description?: string; ingredientGroups: Group<{items: {id: string; display: string}[]}>[]; instructionGroups: Group<{steps: {id: string; text: string}[]}>[]; notes?: {kind: string; text: string}[] };
-type Preview = { submissionId: string; payload: { recipe: Recipe }; duplicate: { id: string; title: string } | null };
+type TimerSuggestion = { id: string; label: string; seconds: number };
+type Step = { id: string; text: string; content?: ({kind:'text';text:string}|{kind:'ingredient_quantity';original:string;ingredientId:string;quantity:unknown;id:string})[]; timerSuggestions?: TimerSuggestion[] };
+type Recipe = { title: string; description?: string; ingredientGroups: Group<{items: {id: string; display: string}[]}>[]; instructionGroups: Group<{steps: Step[]}>[]; notes?: {kind: string; text: string}[] };
+type Preview = { submissionId: string; payload: { schemaVersion: 1 | 2; recipe: Recipe }; duplicate: { id: string; title: string } | null };
 type Result = { status: string; recipeId?: string | null; duplicate?: { id: string; title: string } };
 
 async function send(path: string, body: string) {
@@ -45,7 +47,7 @@ export function ImportRecipe() {
   return <Card className="import-card" aria-labelledby="import-heading" aria-busy={busy}>
     <p className="eyebrow">MANUAL IMPORT</p>
     <h2 id="import-heading">Import a recipe</h2>
-    <p>Paste a portable Mise v1 recipe JSON document, then review it before saving.</p>
+    <p>Paste a portable Mise v1 or v2 recipe JSON document, then review it before saving.</p>
     <label htmlFor="recipe-json">Recipe JSON</label>
     <textarea id="recipe-json" value={text} disabled={busy} spellCheck={false} onChange={(event) => {
       setText(event.target.value); setPreview(null); setConfirmed(false); setResult(null); setMessage('');
@@ -56,6 +58,7 @@ export function ImportRecipe() {
     {result && result.status !== 'duplicate' && <Notice tone="success" className="notice">{result.status === 'replayed' ? 'This submission was already processed.' : 'Recipe saved.'}</Notice>}
     {preview && <div className="preview" aria-labelledby="preview-heading">
       <h3 id="preview-heading">Review: {preview.payload.recipe.title}</h3>
+      <p>Recipe contract version {preview.payload.schemaVersion}</p>
       <p>Review every field, including quantities, instructions, notes and source details.</p>
       {preview.payload.recipe.description && <p>{preview.payload.recipe.description}</p>}
       <h4>Ingredients</h4>
@@ -66,7 +69,7 @@ export function ImportRecipe() {
       <h4>Instructions</h4>
       {preview.payload.recipe.instructionGroups.map((group, index) => <div key={index}>
         {group.name && <strong>{group.name}</strong>}
-        <ol>{group.steps.map(step => <li key={step.id}>{step.text}</li>)}</ol>
+        <ol>{group.steps.map(step => <li key={step.id}>{step.text}{step.timerSuggestions?.length ? <ul aria-label="Timer suggestions">{step.timerSuggestions.map(timer => <li key={timer.id}>{timer.label} — {timer.seconds} seconds</li>)}</ul> : null}</li>)}</ol>
       </div>)}
       {preview.payload.recipe.notes?.length ? <><h4>Notes</h4><ul>{preview.payload.recipe.notes.map((note, index) => <li key={index}>{note.text}</li>)}</ul></> : null}
       <details><summary>Review all recipe data and source details</summary><pre tabIndex={0}>{JSON.stringify(preview.payload, null, 2)}</pre></details>

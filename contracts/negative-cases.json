@@ -2,30 +2,148 @@
   "title": "Synthetic v1 negative validation cases",
   "base": "fixture-synthetic-a.json",
   "cases": [
-    {"name": "unknown-version", "path": "schemaVersion", "value": 2},
-    {"name": "zero-denominator", "path": "recipe.ingredientGroups.0.items.0.packageSize.measurement.quantity.value.d", "value": 0},
-    {"name": "extra-top-level-metadata", "path": "chatHistory", "value": ["unrelated"]},
-    {"name": "empty-instruction-group", "path": "recipe.instructionGroups.0.steps", "value": []},
-    {"name": "missing-display", "path": "recipe.ingredientGroups.0.items.0.display", "op": "remove"},
-    {"name": "exact-quantity-with-qualitative-text", "path": "recipe.ingredientGroups.0.items.0.measurement.quantity.text", "value": "to taste"},
-    {"name": "invalid-unit", "path": "recipe.ingredientGroups.0.items.0.measurement.unit", "value": "cups maybe"},
-    {"name": "zero-numerator", "path": "recipe.ingredientGroups.0.items.0.measurement.quantity.value.n", "value": 0},
-    {"name": "missing-numeric-unit", "path": "recipe.ingredientGroups.0.items.0.measurement.unit", "op": "remove"},
-    {"name": "other-unit-without-unit-text", "path": "recipe.ingredientGroups.0.items.0.measurement.unit", "value": "other"},
-    {"name": "orphaned-conversion-note", "path": "recipe.ingredientGroups.0.items.1.originalDisplay", "op": "remove"},
-    {"name": "duplicate-ingredient-id", "path": "recipe.ingredientGroups.0.items.1.id", "value": "tomato"},
-    {"name": "inverted-duration", "path": "recipe.instructionGroups.0.steps.0.duration", "value": {"display": "10 to 1 seconds", "minSeconds": 10, "maxSeconds": 1}},
-    {"name": "inverted-temperature", "path": "recipe.instructionGroups.0.steps.0.temperatures.0.max", "value": 100},
-    {"name": "inverted-quantity-range", "path": "recipe.ingredientGroups.0.items.0.measurement.quantity", "value": {"kind": "range", "min": {"n": 3, "d": 1}, "max": {"n": 2, "d": 1}}},
-    {"name": "unsafe-source-url", "path": "provenance.sourceUrl", "value": "https://user:pass@example.test/recipe"},
-    {"name": "unsafe-photo-url", "path": "recipe.photos", "value": [{"kind": "external_url", "reference": "https://user:pass@example.test/image.jpg"}]},
-    {"name": "asset-reference-is-path", "path": "recipe.photos", "value": [{"kind": "asset_id", "reference": "file:///private/photo.jpg"}]},
-    {"name": "unreduced-rational", "path": "recipe.ingredientGroups.0.items.0.packageSize.measurement.quantity.value", "value": {"n": 58, "d": 4}},
-    {"name": "dangling-ingredient-reference", "path": "recipe.instructionGroups.0.steps.0.ingredientIds.0", "value": "missing"}
+    {
+      "name": "unknown-version",
+      "path": "schemaVersion",
+      "value": 3
+    },
+    {
+      "name": "zero-denominator",
+      "path": "recipe.ingredientGroups.0.items.0.packageSize.measurement.quantity.value.d",
+      "value": 0
+    },
+    {
+      "name": "extra-top-level-metadata",
+      "path": "chatHistory",
+      "value": [
+        "unrelated"
+      ]
+    },
+    {
+      "name": "empty-instruction-group",
+      "path": "recipe.instructionGroups.0.steps",
+      "value": []
+    },
+    {
+      "name": "missing-display",
+      "path": "recipe.ingredientGroups.0.items.0.display",
+      "op": "remove"
+    },
+    {
+      "name": "exact-quantity-with-qualitative-text",
+      "path": "recipe.ingredientGroups.0.items.0.measurement.quantity.text",
+      "value": "to taste"
+    },
+    {
+      "name": "invalid-unit",
+      "path": "recipe.ingredientGroups.0.items.0.measurement.unit",
+      "value": "cups maybe"
+    },
+    {
+      "name": "zero-numerator",
+      "path": "recipe.ingredientGroups.0.items.0.measurement.quantity.value.n",
+      "value": 0
+    },
+    {
+      "name": "missing-numeric-unit",
+      "path": "recipe.ingredientGroups.0.items.0.measurement.unit",
+      "op": "remove"
+    },
+    {
+      "name": "other-unit-without-unit-text",
+      "path": "recipe.ingredientGroups.0.items.0.measurement.unit",
+      "value": "other"
+    },
+    {
+      "name": "orphaned-conversion-note",
+      "path": "recipe.ingredientGroups.0.items.1.originalDisplay",
+      "op": "remove"
+    },
+    {
+      "name": "duplicate-ingredient-id",
+      "path": "recipe.ingredientGroups.0.items.1.id",
+      "value": "tomato"
+    },
+    {
+      "name": "inverted-duration",
+      "path": "recipe.instructionGroups.0.steps.0.duration",
+      "value": {
+        "display": "10 to 1 seconds",
+        "minSeconds": 10,
+        "maxSeconds": 1
+      }
+    },
+    {
+      "name": "inverted-temperature",
+      "path": "recipe.instructionGroups.0.steps.0.temperatures.0.max",
+      "value": 100
+    },
+    {
+      "name": "inverted-quantity-range",
+      "path": "recipe.ingredientGroups.0.items.0.measurement.quantity",
+      "value": {
+        "kind": "range",
+        "min": {
+          "n": 3,
+          "d": 1
+        },
+        "max": {
+          "n": 2,
+          "d": 1
+        }
+      }
+    },
+    {
+      "name": "unsafe-source-url",
+      "path": "provenance.sourceUrl",
+      "value": "https://user:pass@example.test/recipe"
+    },
+    {
+      "name": "unsafe-photo-url",
+      "path": "recipe.photos",
+      "value": [
+        {
+          "kind": "external_url",
+          "reference": "https://user:pass@example.test/image.jpg"
+        }
+      ]
+    },
+    {
+      "name": "asset-reference-is-path",
+      "path": "recipe.photos",
+      "value": [
+        {
+          "kind": "asset_id",
+          "reference": "file:///private/photo.jpg"
+        }
+      ]
+    },
+    {
+      "name": "unreduced-rational",
+      "path": "recipe.ingredientGroups.0.items.0.packageSize.measurement.quantity.value",
+      "value": {
+        "n": 58,
+        "d": 4
+      }
+    },
+    {
+      "name": "dangling-ingredient-reference",
+      "path": "recipe.instructionGroups.0.steps.0.ingredientIds.0",
+      "value": "missing"
+    }
   ],
   "rawJsonCases": [
-    {"name": "duplicate-key", "json": "{\"schemaVersion\":1,\"schemaVersion\":2}"},
-    {"name": "non-finite-number", "json": "{\"x\":NaN}"},
-    {"name": "invalid-unicode", "json": "{\"x\":\"\\ud800\"}"}
+    {
+      "name": "duplicate-key",
+      "json": "{\"schemaVersion\":1,\"schemaVersion\":2}"
+    },
+    {
+      "name": "non-finite-number",
+      "json": "{\"x\":NaN}"
+    },
+    {
+      "name": "invalid-unicode",
+      "json": "{\"x\":\"\\ud800\"}"
+    }
   ]
 }

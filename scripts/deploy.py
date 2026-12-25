@@ -25,6 +25,7 @@ RELEASE_PATHS = (
     "services/api/mise_api",
     "requirements.lock",
     "contracts/recipe-v1.schema.json",
+    "contracts/recipe-v2.schema.json",
     "contracts/submission-v1.schema.json",
     "scripts/backup-transfer.sh",
     "scripts/backup-transfer-run.sh",

@@ -13,6 +13,7 @@ from mise_api.backup import (
     assert_writes_enabled,
     operation_lock,
 )
+from mise_api.storage import RecipeStore
 
 
 def create_database(path: Path, value: str = "before") -> None:
@@ -83,6 +84,28 @@ def test_online_backup_manifest_and_clean_restore(tmp_path: Path) -> None:
     assert asset.read_text() == "synthetic asset after backup"
     assert not (database.parent / RESTORE_MARKER).exists()
     assert_writes_enabled(database)
+
+
+def test_v2_recipe_payload_survives_backup_and_restore(tmp_path: Path) -> None:
+    payload = json.loads(
+        (
+            Path(__file__).resolve().parents[2]
+            / "contracts/fixture-v2-synthetic.json"
+        ).read_text()
+    )
+    (tmp_path / "data").mkdir()
+    store = RecipeStore(tmp_path / "db" / "mise.sqlite3")
+    store.initialize()
+    recipe_id = store.create(payload)
+    manager = manager_for(tmp_path)
+    snapshot = manager.create()
+    store.update(
+        recipe_id,
+        1,
+        {**payload, "recipe": {**payload["recipe"], "title": "Changed after backup"}},
+    )
+    manager.restore(snapshot.name)
+    assert store.get(recipe_id)["payload"] == payload
 
 
 def test_online_backup_reads_wal_without_copying_sidecars(tmp_path: Path) -> None:
