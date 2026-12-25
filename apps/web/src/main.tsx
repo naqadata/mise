@@ -5,6 +5,7 @@ import { ImportRecipe } from './ImportRecipe';
 import { Field } from './components/ui';
 import { RecipeDetail } from './RecipeDetail';
 import { RecipeEditor } from './RecipeEditor';
+import { KitchenTimersProvider, useKitchenTimers } from './KitchenTimers';
 
 type Health = { status: string; service: string };
 type ConnectionState = 'checking' | 'online' | 'offline';
@@ -29,6 +30,7 @@ function readFavoriteIds(): string[] {
 }
 
 function App() {
+  const kitchenTimers = useKitchenTimers();
   const [theme, setTheme] = useState(document.documentElement.dataset.theme ?? 'system');
   const [section, setSection] = useState<Section>(() => new URLSearchParams(location.search).has('editor') ? 'editor' : new URLSearchParams(location.search).has('recipe') ? 'detail' : 'cookbook');
   const [query, setQuery] = useState('');
@@ -261,6 +263,7 @@ function App() {
             </button>
           ))}
         </nav>
+        <button type="button" className="nav-link timer-nav-link" onClick={() => kitchenTimers.openPanel()}><span aria-hidden="true">◷</span>Timers{ kitchenTimers.timers.some(timer => timer.status === 'running') ? ` · ${kitchenTimers.timers.filter(timer => timer.status === 'running').length} running` : ''}{ kitchenTimers.timers.some(timer => timer.status === 'finished') ? ` · ${kitchenTimers.timers.filter(timer => timer.status === 'finished').length} finished` : ''}</button>
         <label className="theme-control">Theme
           <select value={theme} onChange={event => changeTheme(event.target.value)}>
             <option value="system">System</option><option value="light">Light</option><option value="dark">Dark</option>
@@ -270,6 +273,7 @@ function App() {
       <main className={section === 'detail' || section === 'editor' ? 'workspace detail-workspace' : 'workspace'}>
         <header className="mobile-header">
           <a className="wordmark" href="/" aria-label="Mise home">mise<span>.</span></a>
+          <button type="button" className="mobile-timer-button" onClick={() => kitchenTimers.openPanel()}>◷ Timers</button>
           <label className="theme-control">Theme
             <select value={theme} onChange={event => changeTheme(event.target.value)}>
               <option value="system">System</option><option value="light">Light</option><option value="dark">Dark</option>
@@ -334,4 +338,4 @@ function App() {
   );
 }
 
-createRoot(document.getElementById('root')!).render(<StrictMode><App /></StrictMode>);
+createRoot(document.getElementById('root')!).render(<StrictMode><KitchenTimersProvider><App /></KitchenTimersProvider></StrictMode>);

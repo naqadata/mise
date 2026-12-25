@@ -32,7 +32,8 @@ async function routeRecipes(page: import('@playwright/test').Page, records: Retu
   page.on('pageerror', error => errors.push(error.message));
   page.on('requestfailed', request => {
     const path = new URL(request.url()).pathname;
-    if (path.startsWith('/api/') && path !== '/api/health') errors.push(request.url());
+    // A page reload intentionally aborts the prior route's in-flight read.
+    if (path.startsWith('/api/') && path !== '/api/health' && request.failure()?.errorText !== 'net::ERR_ABORTED') errors.push(request.url());
   });
   page.on('request', request => { if (request.method() !== 'GET') errors.push(`${request.method()} ${request.url()}`); });
   await page.route('**/api/**', route => {

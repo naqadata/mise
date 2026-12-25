@@ -1,4 +1,5 @@
 import { expect, test } from '@playwright/test';
+import { createKitchenTimer } from '../src/KitchenTimerModel';
 
 const recipeId = 'synthetic-cook-mode-recipe';
 const recipe = {
@@ -94,12 +95,256 @@ test('desktop cook mode keeps grouped checklist beside scrollable steps and sepa
   await returnButton.click();
   await expect(fifthStep).toBeInViewport();
   await mode.getByRole('button', { name: 'Timers' }).click();
-  await expect(mode.getByRole('status')).toContainText('Timer controls will be available here in a future update.');
+  const timerPanel = page.getByRole('dialog', { name: 'Timers' });
+  await expect(timerPanel).toBeVisible();
+  await timerPanel.getByRole('button', { name: 'Close' }).click();
 
   await mode.getByRole('button', { name: 'Exit cooking' }).click();
   await expect(page.getByRole('button', { name: 'Start cooking' })).toBeVisible();
   await expect(page.getByRole('heading', { name: recipe.title })).toBeVisible();
   expect(errors).toEqual([]);
+});
+
+test('step timer starts in one tap with recipe association and can be adjusted first', async ({ page }) => {
+  await page.clock.install({ time: new Date('2026-01-01T12:00:00Z') });
+  await openCookMode(page);
+  const mode = page.getByRole('region', { name: 'Cooking mode' });
+  const suggestion = mode.locator('.step-timer-suggestion').filter({ hasText: 'Mix' });
+  await suggestion.getByRole('button', { name: 'Start timer' }).click();
+  await page.getByRole('button', { name: /Timers · 1/ }).click();
+  const panel = page.getByRole('dialog', { name: 'Timers' });
+  await expect(panel.getByText('Mix', { exact: true })).toBeVisible();
+  await expect(panel.getByText(/Synthetic Long Cook · Step 1/)).toBeVisible();
+  await expect(panel.getByLabel('Mix remaining')).toHaveText('5:00');
+  await panel.getByRole('button', { name: 'Pause' }).click();
+  await expect(panel.getByLabel('Mix remaining')).toHaveText('Paused · 5:00');
+  await panel.getByRole('button', { name: 'Resume' }).click();
+  await page.clock.fastForward(300_000);
+  await expect(panel.getByLabel('Mix remaining')).toHaveText('Finished');
+  await panel.getByRole('button', { name: 'Dismiss' }).click();
+  await expect(panel.getByText('No timers yet.')).toBeVisible();
+  await page.getByRole('button', { name: 'Close' }).click();
+  await suggestion.getByRole('button', { name: 'Adjust' }).click();
+  const adjusted = page.getByRole('dialog', { name: 'Timers' });
+  await expect(adjusted.getByLabel('Name')).toHaveValue('Mix');
+  await expect(adjusted.getByLabel('Seconds')).toHaveValue('300');
+  await adjusted.getByLabel('Seconds').fill('30');
+  await adjusted.getByRole('button', { name: 'Start timer' }).click();
+  await expect(adjusted.getByLabel('Mix remaining')).toHaveText('0:30');
+});
+
+test('global manual timers work without a recipe and persist through reload', async ({ page }) => {
+  await page.clock.install({ time: new Date('2026-01-01T12:00:00Z') });
+  await page.route('**/api/**', route => {
+    const path = new URL(route.request().url()).pathname;
+    if (path === '/api/health') return route.fulfill({ json: { service: 'mise-api', status: 'ok' } });
+    if (path === '/api/recipes/search') return route.fulfill({ json: { items: [], total: 0, allTotal: 0, categories: [], tags: [], categoryIdentities: {} } });
+    return route.abort();
+  });
+  await page.goto('/');
+  await page.getByRole('button', { name: 'Timers' }).first().click();
+  let panel = page.getByRole('dialog', { name: 'Timers' });
+  await panel.getByLabel('Name').fill('Legacy manual timer');
+  await panel.getByLabel('Seconds').fill('120');
+  await panel.getByRole('button', { name: 'Start timer' }).click();
+  await expect(panel.getByLabel('Legacy manual timer remaining')).toHaveText('2:00');
+  await page.reload();
+  await page.getByRole('button', { name: 'Timers' }).first().click();
+  panel = page.getByRole('dialog', { name: 'Timers' });
+  await expect(panel.getByLabel('Legacy manual timer remaining')).toHaveText('2:00');
+  await panel.getByRole('button', { name: 'Cancel' }).click();
+});
+
+test('timer storage failures remain visible while manual timers work in memory', async ({ page }) => {
+  await page.addInitScript(() => Object.defineProperty(window, 'localStorage', { configurable: true, get() { throw new DOMException('blocked', 'SecurityError'); } }));
+  await page.route('**/api/**', route => {
+    const path = new URL(route.request().url()).pathname;
+    if (path === '/api/health') return route.fulfill({ json: { service: 'mise-api', status: 'ok' } });
+    if (path === '/api/recipes/search') return route.fulfill({ json: { items: [], total: 0, allTotal: 0, categories: [], tags: [], categoryIdentities: {} } });
+    return route.abort();
+  });
+  await page.goto('/');
+  await page.getByRole('button', { name: 'Timers' }).first().click();
+  const panel = page.getByRole('dialog', { name: 'Timers' });
+  await expect(panel.getByText(/Timers will stay in memory/)).toBeVisible();
+  await panel.getByLabel('Name').fill('In-memory timer');
+  await panel.getByRole('button', { name: 'Start timer' }).click();
+  await expect(panel.getByLabel('In-memory timer remaining')).toBeVisible();
+});
+
+test('foreground expiry requests audible alarm after explicit sound activation', async ({ page }) => {
+  await page.clock.install({ time: new Date('2026-01-01T12:00:00Z') });
+  await page.addInitScript(() => {
+    (window as Window & { __beeps?: number }).__beeps = 0;
+    class FakeAudioContext {
+      state = 'suspended'; currentTime = 0; destination = {};
+      async resume() { this.state = 'running'; }
+      createOscillator() { return { frequency: { value: 0 }, connect() {}, start: () => { (window as Window & { __beeps?: number }).__beeps! += 1; }, stop() {} }; }
+      createGain() { return { gain: { setValueAtTime() {}, exponentialRampToValueAtTime() {} }, connect() {} }; }
+    }
+    Object.defineProperty(window, 'AudioContext', { configurable: true, value: FakeAudioContext });
+  });
+  await page.route('**/api/**', route => {
+    const path = new URL(route.request().url()).pathname;
+    if (path === '/api/health') return route.fulfill({ json: { service: 'mise-api', status: 'ok' } });
+    if (path === '/api/recipes/search') return route.fulfill({ json: { items: [], total: 0, allTotal: 0, categories: [], tags: [], categoryIdentities: {} } });
+    return route.abort();
+  });
+  await page.goto('/');
+  await page.getByRole('button', { name: 'Timers' }).first().click();
+  const panel = page.getByRole('dialog', { name: 'Timers' });
+  await panel.getByRole('button', { name: 'Enable alarm sound' }).click();
+  await expect(panel.getByText(/Alarm sound is enabled/)).toBeVisible();
+  await panel.getByLabel('Name').fill('Short foreground timer');
+  await panel.getByLabel('Seconds').fill('1');
+  await panel.getByRole('button', { name: 'Start timer' }).click();
+  await page.clock.fastForward(1_250);
+  await expect(panel.getByLabel('Short foreground timer remaining')).toHaveText('Finished');
+  await expect.poll(() => page.evaluate(() => (window as Window & { __beeps?: number }).__beeps)).toBe(2);
+});
+
+test('finished timer alert stays visible after closing the panel and switching recipes without sound', async ({ page }) => {
+  await page.clock.install({ time: new Date('2026-01-01T12:00:00Z') });
+  await page.route('**/api/**', route => {
+    const path = new URL(route.request().url()).pathname;
+    if (path === '/api/health') return route.fulfill({ json: { service: 'mise-api', status: 'ok' } });
+    if (path === '/api/recipes/search') return route.fulfill({ json: { items: [], total: 0, allTotal: 0, categories: [], tags: [], categoryIdentities: {} } });
+    if (path === `/api/recipes/${recipeId}`) return route.fulfill({ json: record });
+    return route.abort();
+  });
+  await page.goto('/');
+  await page.getByRole('button', { name: 'Timers' }).first().click();
+  const panel = page.getByRole('dialog', { name: 'Timers' });
+  await panel.getByLabel('Name').fill('Visible finished alert');
+  await panel.getByLabel('Seconds').fill('5');
+  await panel.getByRole('button', { name: 'Start timer' }).click();
+  await panel.getByRole('button', { name: 'Close' }).click();
+  await page.goto(`/?recipe=${recipeId}`);
+  await expect(page.getByRole('button', { name: 'Start cooking' })).toBeVisible();
+  await page.clock.fastForward(5_000);
+  const alert = page.getByRole('status').filter({ hasText: '1 timer finished' });
+  await expect(alert).toBeVisible();
+  await expect(page.locator('.timer-nav-link')).toContainText('1 finished');
+  await expect(page.locator('.global-timer-trigger')).toContainText('1 finished');
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect(alert).toBeVisible();
+  await expect(page.locator('.mobile-timer-button')).toBeVisible();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  await alert.getByRole('button', { name: 'Review timers' }).click();
+  await expect(page.getByRole('dialog', { name: 'Timers' }).getByLabel('Visible finished alert remaining')).toHaveText('Finished');
+  await page.getByRole('dialog', { name: 'Timers' }).getByRole('button', { name: 'Dismiss' }).click();
+  await expect(alert).toBeHidden();
+});
+
+test('one-tap suggestion failures explain invalid input and the global timer limit', async ({ page }) => {
+  const invalidRecord = structuredClone(record);
+  invalidRecord.payload.recipe.instructionGroups[0].steps[0].timerSuggestions = [{ id: 'invalid-suggestion', label: 'Invalid timer', seconds: 0 }];
+  await openCookMode(page, invalidRecord);
+  const mode = page.getByRole('region', { name: 'Cooking mode' });
+  await mode.getByRole('button', { name: 'Start timer' }).click();
+  await expect(mode.getByRole('status')).toContainText('Timer not started: Enter a duration');
+
+  const fullStorage = Array.from({ length: 100 }, (_, index) => createKitchenTimer({ label: `Existing ${index}`, seconds: 3600 }, Date.now(), `existing-${index}`, 'fixture'));
+  await page.addInitScript(value => localStorage.setItem('mise.kitchenTimers.v1', value), JSON.stringify(fullStorage));
+  await openCookMode(page);
+  const fullMode = page.getByRole('region', { name: 'Cooking mode' });
+  await fullMode.getByRole('button', { name: 'Start timer' }).click();
+  await expect(fullMode.getByRole('status')).toContainText('100 timers');
+});
+
+test('two tabs reconcile timer additions, updates and removals without storage echo', async ({ page }) => {
+  const context = page.context();
+  const pageTwo = await context.newPage();
+  const watchScript = () => {
+    const state = window as Window & { __timerWrites?: number; __timerEvents?: number };
+    state.__timerWrites = 0; state.__timerEvents = 0;
+    const originalSetItem = Storage.prototype.setItem;
+    Storage.prototype.setItem = function (key, value) { if (key.startsWith('mise.kitchenTimers.v1')) state.__timerWrites! += 1; return originalSetItem.call(this, key, value); };
+    addEventListener('storage', event => { if (event.key?.startsWith('mise.kitchenTimers.v1')) state.__timerEvents! += 1; });
+  };
+  await page.addInitScript(watchScript);
+  await pageTwo.addInitScript(watchScript);
+  const routeApi = (target: import('@playwright/test').Page) => target.route('**/api/**', route => {
+    const path = new URL(route.request().url()).pathname;
+    if (path === '/api/health') return route.fulfill({ json: { service: 'mise-api', status: 'ok' } });
+    if (path === '/api/recipes/search') return route.fulfill({ json: { items: [], total: 0, allTotal: 0, categories: [], tags: [], categoryIdentities: {} } });
+    return route.abort();
+  });
+  await routeApi(page); await routeApi(pageTwo);
+  await page.goto('/'); await pageTwo.goto('/');
+  await page.getByRole('button', { name: 'Timers' }).first().click();
+  const panelOne = page.getByRole('dialog', { name: 'Timers' });
+  await panelOne.getByLabel('Name').fill('First tab timer'); await panelOne.getByRole('button', { name: 'Start timer' }).click();
+  await pageTwo.getByRole('button', { name: /Timers/ }).first().click();
+  const panelTwo = pageTwo.getByRole('dialog', { name: 'Timers' });
+  await expect(panelTwo.getByLabel('First tab timer remaining')).toBeVisible();
+  await panelTwo.getByLabel('Name').fill('Second tab timer'); await panelTwo.getByRole('button', { name: 'Start timer' }).click();
+  await expect(panelOne.getByLabel('Second tab timer remaining')).toBeVisible();
+  await panelOne.locator('.timer-card').filter({ hasText: 'Second tab timer' }).getByRole('button', { name: 'Pause' }).click();
+  await expect(panelTwo.getByLabel('Second tab timer remaining')).toContainText('Paused');
+  await panelTwo.locator('.timer-card').filter({ hasText: 'First tab timer' }).getByRole('button', { name: 'Cancel' }).click();
+  await expect(panelOne.getByLabel('First tab timer remaining')).toHaveCount(0);
+  await page.waitForTimeout(300);
+  const writes = await Promise.all([page.evaluate(() => (window as Window & { __timerWrites: number }).__timerWrites), pageTwo.evaluate(() => (window as Window & { __timerWrites: number }).__timerWrites)]);
+  await page.waitForTimeout(500);
+  expect(await Promise.all([page.evaluate(() => (window as Window & { __timerWrites: number }).__timerWrites), pageTwo.evaluate(() => (window as Window & { __timerWrites: number }).__timerWrites)])).toEqual(writes);
+  expect(await page.evaluate(() => (window as Window & { __timerEvents: number }).__timerEvents)).toBeLessThan(10);
+  await pageTwo.close();
+});
+
+test('two tabs repair a stale snapshot durably so it survives reload', async ({ page }) => {
+  const context = page.context();
+  const pageTwo = await context.newPage();
+  const routeApi = (target: import('@playwright/test').Page) => target.route('**/api/**', route => {
+    const path = new URL(route.request().url()).pathname;
+    if (path === '/api/health') return route.fulfill({ json: { service: 'mise-api', status: 'ok' } });
+    if (path === '/api/recipes/search') return route.fulfill({ json: { items: [], total: 0, allTotal: 0, categories: [], tags: [], categoryIdentities: {} } });
+    return route.abort();
+  });
+  await routeApi(page); await routeApi(pageTwo);
+  await page.goto('/'); await pageTwo.goto('/');
+  await page.getByRole('button', { name: 'Timers' }).first().click();
+  const panelOne = page.getByRole('dialog', { name: 'Timers' });
+  await panelOne.getByLabel('Name').fill('Durable first timer'); await panelOne.getByRole('button', { name: 'Start timer' }).click();
+  await pageTwo.getByRole('button', { name: /Timers/ }).first().click();
+  const panelTwo = pageTwo.getByRole('dialog', { name: 'Timers' });
+  await expect(panelTwo.getByLabel('Durable first timer remaining')).toBeVisible();
+  await panelTwo.getByLabel('Name').fill('Durable second timer'); await panelTwo.getByRole('button', { name: 'Start timer' }).click();
+  await expect(panelOne.getByLabel('Durable second timer remaining')).toBeVisible();
+
+  await pageTwo.evaluate(() => {
+    const key = 'mise.kitchenTimers.v1';
+    const timers = JSON.parse(localStorage.getItem(key) || '[]');
+    localStorage.setItem(key, JSON.stringify(timers.filter((timer: { label: string }) => timer.label === 'Durable second timer')));
+  });
+  await expect.poll(() => page.evaluate(() => JSON.parse(localStorage.getItem('mise.kitchenTimers.v1') || '[]').length)).toBe(2);
+  await pageTwo.reload();
+  await pageTwo.getByRole('button', { name: /Timers/ }).first().click();
+  const reloadedPanel = pageTwo.getByRole('dialog', { name: 'Timers' });
+  await expect(reloadedPanel.getByLabel('Durable first timer remaining')).toBeVisible();
+  await expect(reloadedPanel.getByLabel('Durable second timer remaining')).toBeVisible();
+  await pageTwo.close();
+});
+
+test('rapid suggestion starts enforce deduplication and capacity synchronously', async ({ page }) => {
+  const suggestedRecord = structuredClone(record);
+  suggestedRecord.payload.recipe.instructionGroups[0].steps[0].timerSuggestions = [{ id: 'rapid-suggestion', label: 'Rapid timer', seconds: 60 }];
+  await openCookMode(page, suggestedRecord);
+  const mode = page.getByRole('region', { name: 'Cooking mode' });
+  await mode.getByRole('button', { name: 'Start timer' }).dblclick();
+  await expect.poll(() => page.evaluate(() => JSON.parse(localStorage.getItem('mise.kitchenTimers.v1') || '[]').filter((timer: { sourceKey?: string; status: string }) => timer.sourceKey?.endsWith(':rapid-suggestion') && ['running', 'paused'].includes(timer.status)).length)).toBe(1);
+
+  await page.close();
+  const capacityPage = await page.context().newPage();
+  const fullStorage = Array.from({ length: 99 }, (_, index) => createKitchenTimer({ label: `Existing ${index}`, seconds: 3600 }, Date.now(), `existing-${index}`, 'fixture'));
+  await capacityPage.addInitScript(value => localStorage.setItem('mise.kitchenTimers.v1', value), JSON.stringify(fullStorage));
+  await openCookMode(capacityPage);
+  await capacityPage.getByRole('button', { name: 'Timers' }).first().click();
+  const capacityPanel = capacityPage.getByRole('dialog', { name: 'Timers' });
+  await capacityPanel.getByLabel('Name').fill('Last available timer');
+  await capacityPanel.getByRole('button', { name: 'Start timer' }).dblclick();
+  await expect(capacityPanel.locator('.timer-card')).toHaveCount(100);
+  await expect(capacityPanel.getByRole('alert')).toContainText('100 timers');
 });
 
 test('mobile ingredient sheet preserves scroll and checklist across steps, with fixed kitchen controls', async ({ page }, testInfo) => {
@@ -136,7 +381,10 @@ test('mobile ingredient sheet preserves scroll and checklist across steps, with 
   await expect(mode.getByRole('button', { name: /Synthetic finishing step 8/ })).toHaveAttribute('aria-current', 'step');
   await page.evaluate(() => window.scrollTo(0, 0));
   await controls.getByRole('button', { name: 'Timers' }).click();
-  await expect(mode.getByRole('status')).toBeVisible();
+  const timerPanel = page.getByRole('dialog', { name: 'Timers' });
+  await expect(timerPanel).toBeVisible();
+  await page.screenshot({ path: testInfo.outputPath('cook-mode-timers-mobile.png'), fullPage: true });
+  await timerPanel.getByRole('button', { name: 'Close' }).click();
   await expect(controls.getByRole('button', { name: 'Current step' })).toBeEnabled();
   await controls.getByRole('button', { name: 'Current step' }).click();
   await expect(mode.getByRole('button', { name: /Synthetic finishing step 8/ })).toBeInViewport();

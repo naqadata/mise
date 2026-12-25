@@ -1,10 +1,11 @@
 import { useEffect, useRef, useState } from 'react';
 import type { Ingredient } from './quantityDisplay';
 import type { CookSession } from './cookSession';
+import { useKitchenTimers } from './KitchenTimers';
 
 type QuantityReference = { original: string; quantity: { kind: 'full' | 'fraction'; value?: { n: number; d: number } } };
 type CookStepContent = { kind: 'text'; text: string } | ({ kind: 'ingredient_quantity'; id: string; ingredientId: string } & QuantityReference);
-type CookStep = { id: string; text: string; content?: CookStepContent[]; duration?: { display: string }; temperatures?: { display: string }[] };
+type CookStep = { id: string; text: string; content?: CookStepContent[]; duration?: { display: string }; temperatures?: { display: string }[]; timerSuggestions?: { id: string; label: string; seconds: number }[] };
 type CookModeRecipe = {
   title: string;
   description?: string;
@@ -19,7 +20,8 @@ type CookModeRecipe = {
   instructionGroups: { name?: string; steps: CookStep[] }[];
 };
 
-export function CookMode({ recipe, session, storageAvailable, formatIngredient, formatInline, quantityNoticeVisible, onSessionChange, onStartOver, onExit }: {
+export function CookMode({ recipeId, recipe, session, storageAvailable, formatIngredient, formatInline, quantityNoticeVisible, onSessionChange, onStartOver, onExit }: {
+  recipeId: string;
   recipe: CookModeRecipe;
   session: CookSession;
   storageAvailable: boolean;
@@ -33,7 +35,8 @@ export function CookMode({ recipe, session, storageAvailable, formatIngredient, 
   const steps = recipe.instructionGroups.flatMap(group => group.steps);
   const activeStepId = session.activeStepId;
   const checkedIds = new Set(session.checkedIngredientIds);
-  const [timersMessageVisible, setTimersMessageVisible] = useState(false);
+  const timers = useKitchenTimers();
+  const [timerError, setTimerError] = useState<{ stepId: string; message: string } | null>(null);
   const [currentStepOffscreen, setCurrentStepOffscreen] = useState(false);
   const stepNodes = useRef(new Map<string, HTMLButtonElement>());
   const ingredientsDialog = useRef<HTMLDialogElement>(null);
@@ -121,9 +124,8 @@ export function CookMode({ recipe, session, storageAvailable, formatIngredient, 
       <button type="button" disabled={activeIndex <= 0} onClick={() => scrollToStep(activeIndex - 1)}>Previous</button>
       <button type="button" disabled={!currentStepOffscreen} onClick={() => scrollToStep(activeIndex)}>Current step</button>
       <button type="button" disabled={activeIndex >= steps.length - 1} onClick={() => scrollToStep(activeIndex + 1)}>Next</button>
-      <button type="button" onClick={() => setTimersMessageVisible(value => !value)}>Timers</button>
+      <button type="button" onClick={() => timers.openPanel()}>Timers</button>
     </nav>
-    {timersMessageVisible && <p className="quantity-notice cook-timers-notice" role="status">Timer controls will be available here in a future update.</p>}
     {!storageAvailable && <p className="quantity-notice" role="status">Browser storage is unavailable. Cooking progress will stay in memory until you leave or reload this page.</p>}
 
     <div className="cook-mode-layout">
@@ -138,7 +140,7 @@ export function CookMode({ recipe, session, storageAvailable, formatIngredient, 
           <button type="button" className="secondary" disabled={activeIndex <= 0} onClick={() => scrollToStep(activeIndex - 1)}>Previous</button>
           <button type="button" className="secondary" disabled={!currentStepOffscreen} onClick={() => scrollToStep(activeIndex)}>Return to current step</button>
           <button type="button" className="secondary" disabled={activeIndex >= steps.length - 1} onClick={() => scrollToStep(activeIndex + 1)}>Next</button>
-          <button type="button" className="secondary" onClick={() => setTimersMessageVisible(value => !value)}>Timers</button>
+          <button type="button" className="secondary" onClick={() => timers.openPanel()}>Timers</button>
         </nav>
         <div className="cook-instruction-groups">
           {recipe.instructionGroups.map((group, groupIndex) => <section className="cook-instruction-group" key={`${group.name || 'method'}-${groupIndex}`}>
@@ -155,6 +157,12 @@ export function CookMode({ recipe, session, storageAvailable, formatIngredient, 
                 {step.duration && <span>{step.duration.display}</span>}
                 {step.temperatures?.map((temperature, index) => <span key={`${step.id}-temperature-${index}`}>{temperature.display}</span>)}
               </div>
+              {step.timerSuggestions?.map(suggestion => {
+                const association = { recipeId, recipeTitle: recipe.title, stepId: step.id, stepLabel: `Step ${steps.indexOf(step) + 1}` };
+                const timerDraft = { label: suggestion.label, seconds: suggestion.seconds, association, sourceKey: `${recipeId}:${step.id}:${suggestion.id}` };
+                return <div className="step-timer-suggestion" key={suggestion.id}><span>{suggestion.label} · {Math.ceil(suggestion.seconds / 60)} min</span><button type="button" onClick={() => { const message = timers.startTimer(timerDraft); setTimerError(message ? { stepId: step.id, message } : null); }}>Start timer</button><button type="button" className="secondary" onClick={() => timers.openPanel(timerDraft)}>Adjust</button></div>;
+              })}
+              {timerError?.stepId === step.id ? <p className="quantity-notice cook-timer-error" role="status" aria-live="polite">{timerError.message}</p> : null}
             </li>)}</ol>
           </section>)}
         </div>

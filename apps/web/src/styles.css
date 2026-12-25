@@ -467,6 +467,35 @@ textarea::placeholder { color: var(--muted); opacity: 1; }
 .nav-link span { font-size: 20px; line-height: 1; }
 .nav-link.active { color: var(--action); font-weight: 700; }
 .sidebar .theme-control { margin-top: auto; }
+.timer-nav-link { width: 100%; margin-top: 8px; }
+.mobile-timer-button { min-height: 42px; padding: 8px 12px; border: 1px solid var(--stone); border-radius: 7px; background: var(--surface); color: var(--ink); font: inherit; }
+.global-timer-trigger { position: fixed; right: 20px; bottom: 18px; z-index: 8; min-height: 44px; padding: 9px 15px; border: 1px solid var(--stone); border-radius: 24px; background: var(--action); color: white; box-shadow: 0 3px 12px #0002; font: inherit; }
+.timer-attention { position: fixed; right: 20px; bottom: 74px; z-index: 9; display: flex; align-items: center; gap: 12px; max-width: calc(100vw - 32px); padding: 9px 12px; border: 1px solid var(--action); border-radius: 10px; background: var(--surface); color: var(--ink); box-shadow: 0 3px 14px #0002; font-weight: 700; }
+.timer-attention button { min-height: 40px; flex: 0 0 auto; }
+.timer-backdrop { position: fixed; z-index: 20; inset: 0; display: flex; justify-content: flex-end; background: #0007; }
+.timer-panel { display: flex; width: min(100%, 520px); height: 100%; flex-direction: column; gap: 14px; overflow-y: auto; padding: max(22px, env(safe-area-inset-top)) 22px max(22px, env(safe-area-inset-bottom)); background: var(--surface); color: var(--ink); box-shadow: -8px 0 30px #0002; }
+.timer-panel > header { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.timer-panel h2, .timer-panel h3 { margin: 0; }
+.timer-limit-note, .timer-sound p { margin: 0; color: var(--muted); font-size: 13px; }
+.timer-sound { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 12px; border: 1px solid var(--divider); border-radius: 8px; }
+.timer-create { display: grid; grid-template-columns: minmax(0, 1fr) 130px; gap: 10px; align-items: end; padding: 14px; border: 1px solid var(--divider); border-radius: 9px; }
+.timer-create h3, .timer-create .timer-association, .timer-create [role="alert"] { grid-column: 1 / -1; }
+.timer-create label { display: grid; gap: 5px; color: var(--muted); font-size: 13px; }
+.timer-create input { width: 100%; min-height: 42px; padding: 8px 10px; border: 1px solid var(--stone); border-radius: 6px; background: var(--surface); color: var(--ink); font: inherit; }
+.timer-create button { min-height: 42px; }
+.timer-association { margin: 0; color: var(--muted); font-size: 13px; }
+.timer-list { display: grid; gap: 10px; }
+.timer-card { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 13px; border: 1px solid var(--divider); border-radius: 9px; }
+.timer-card-main { display: grid; min-width: 0; gap: 4px; }
+.timer-card-main output { font: 600 22px var(--font-heading); font-variant-numeric: tabular-nums; }
+.timer-card-main small { color: var(--muted); }
+.timer-finished { border-color: var(--action); background: color-mix(in srgb, var(--action) 8%, var(--surface)); }
+.timer-card-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 6px; }
+.timer-card-actions button { min-height: 38px; padding: 6px 10px; }
+.step-timer-suggestion { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; padding: 4px 12px 10px; color: var(--muted); font-size: 13px; }
+.step-timer-suggestion span { margin-right: auto; }
+.step-timer-suggestion button { min-height: 40px; padding: 7px 11px; }
+@media (max-width: 719px) { .global-timer-trigger { display: none; } .timer-attention { right: 12px; bottom: calc(74px + env(safe-area-inset-bottom)); left: 12px; justify-content: space-between; } .timer-card { align-items: flex-start; flex-direction: column; } .timer-card-actions { justify-content: flex-start; } }
 @media (min-width: 720px) {
   .app-shell { display: grid; grid-template-columns: 208px minmax(0, 1fr); }
   .sidebar { position: sticky; top: 0; display: flex; height: 100vh; flex-direction: column; padding: 25px 16px; border-right: 1px solid var(--divider); background: var(--surface); }
