@@ -3,8 +3,10 @@ WORKDIR /workspace
 RUN corepack enable && corepack prepare pnpm@12.30.1 --activate
 COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
 COPY apps/web/package.json apps/web/package.json
+COPY packages/core/package.json packages/core/package.json
 RUN pnpm install --filter @mise/web... --frozen-lockfile
 COPY apps/web apps/web
+COPY packages/core packages/core
 RUN pnpm --filter @mise/web build
 
 FROM python:3.13.11-slim-bookworm AS sqlite-build

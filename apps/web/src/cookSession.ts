@@ -1,4 +1,4 @@
-import { servingScale, type Measurement } from './quantityDisplay';
+import { servingScale, type Measurement } from '@mise/core/quantity';
 
 const SESSION_VERSION = 1;
 const SESSION_PREFIX = 'mise.cookSession.v1.';

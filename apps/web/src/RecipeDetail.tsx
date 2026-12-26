@@ -1,8 +1,8 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { formatIngredient, formatInlineQuantity, formatTargetInput, identityScale, multiplyTargetInput, servingScale, type DisplayMode, type Ingredient, type UnitPreferences } from './quantityDisplay';
+import { formatIngredient, formatInlineQuantity, formatTargetInput, identityScale, multiplyTargetInput, servingScale, type DisplayMode, type Ingredient, type UnitPreferences } from '@mise/core/quantity';
 import { CookMode } from './CookMode';
 import { createDefaultCookSession, loadCookSession, saveCookSession, type CookSession, type CookSessionInput } from './cookSession';
-import { projectRecipeMethod, recipeMethods, type RecipeWithMethods } from './recipeProjection';
+import { projectRecipeMethod, recipeMethods, type RecipeWithMethods } from '@mise/core/recipe-projection';
 
 type StepContent = { kind: 'text'; text: string } | { kind: 'ingredient_quantity'; id: string; ingredientId: string; original: string; quantity: { kind: 'full' | 'fraction'; value?: { n: number; d: number } } };
 type Step = { id: string; text: string; content?: StepContent[]; duration?: { display: string }; temperatures?: { display: string }[]; timerSuggestions?: { id: string; label: string; seconds: number }[] };
