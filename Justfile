@@ -19,6 +19,14 @@ api: build
 web:
     mise exec -- pnpm --filter @mise/web dev
 
+# Run the Expo development client for Android.
+mobile:
+    mise exec -- pnpm --filter @mise/mobile start
+
+# Build and install the Android development client on an attached ADB device.
+mobile-android device='':
+    mise exec -- pnpm --filter @mise/mobile exec expo run:android {{if device == '' { '' } else { '--device ' + quote(device) }}}
+
 # Run deterministic local checks.
 test:
     mise exec -- pnpm test:contract
@@ -31,6 +39,10 @@ lint:
 # Typecheck the web workspace without emitting build assets.
 typecheck:
     mise exec -- pnpm --filter @mise/web typecheck
+
+# Typecheck the Android Expo app without building an APK.
+mobile-typecheck:
+    mise exec -- pnpm --filter @mise/mobile exec tsc --noEmit
 
 # Build the web workspace.
 build:
