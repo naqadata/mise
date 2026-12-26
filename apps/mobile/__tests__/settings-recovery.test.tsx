@@ -1,7 +1,8 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { cleanup, fireEvent, renderRouter } from 'expo-router/testing-library';
-import RootLayout from '../src/app/_layout';
+import { Stack } from 'expo-router';
 import SettingsScreen from '../src/app/(tabs)/settings';
+import { SettingsProvider } from '../src/settings/SettingsProvider';
 import { settingsKeys } from '../src/settings/settingsModel';
 
 jest.mock('@react-native-async-storage/async-storage', () => require('@react-native-async-storage/async-storage/jest/async-storage-mock'));
@@ -11,12 +12,16 @@ afterEach(async () => {
   jest.restoreAllMocks();
 });
 
+function SettingsTestLayout() {
+  return <SettingsProvider><Stack screenOptions={{ headerShown: false }} /></SettingsProvider>;
+}
+
 it('preserves a failed local choice and stays on Settings while load recovery runs', async () => {
   await AsyncStorage.setItem(settingsKeys.theme, 'light');
   jest.spyOn(AsyncStorage, 'getItem').mockRejectedValueOnce(new Error('storage unavailable'));
   jest.spyOn(AsyncStorage, 'setItem').mockRejectedValueOnce(new Error('storage unavailable'));
 
-  const view = await renderRouter({ _layout: RootLayout, settings: SettingsScreen }, { initialUrl: '/settings' });
+  const view = await renderRouter({ _layout: SettingsTestLayout, settings: SettingsScreen }, { initialUrl: '/settings' });
   await view.findByRole('button', { name: 'Retry loading' });
   fireEvent.press(view.getByRole('radio', { name: 'Dark' }));
   await view.findByRole('button', { name: 'Retry saving' });

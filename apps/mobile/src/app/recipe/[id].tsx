@@ -1,19 +1,326 @@
+import AsyncStorage from '@react-native-async-storage/async-storage';
+import { formatInlineQuantity, formatIngredient, formatTargetInput, identityScale, multiplyTargetInput, servingScale, type Ingredient } from '@mise/core/quantity';
+import { projectRecipeMethod, recipeMethods, type RecipeWithMethods } from '@mise/core/recipe-projection';
 import { router, useLocalSearchParams } from 'expo-router';
-import { Pressable, StyleSheet, Text } from 'react-native';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { Image, Pressable, ScrollView, StyleSheet, Text, TextInput, View, type ScrollViewInstance } from 'react-native';
 import { AppState, Page } from '../../components/AppState';
+import { useFavorites } from '../../cookbook/FavoritesProvider';
+import { getRecipe, type Recipe, type RecipeInstructionGroup, type RecipeRecord, type RecipeStep } from '../../cookbook/cookbookApi';
 import { useSettings } from '../../settings/SettingsProvider';
 
-export default function RecipeDestination() {
-  const { id } = useLocalSearchParams<{ id: string }>();
+function methodKey(id: string) { return `mise.cookMethods.v1.${encodeURIComponent(id)}`; }
+type MethodState = { version: 1; methodProgress: Record<string, unknown>; selectedMethodId?: string };
+
+function parseMethodState(raw: string | null): MethodState {
+  try {
+    const value: unknown = JSON.parse(raw || 'null');
+    if (value && typeof value === 'object' && 'version' in value && value.version === 1) {
+      const methodProgress = 'methodProgress' in value && value.methodProgress && typeof value.methodProgress === 'object' && !Array.isArray(value.methodProgress)
+        ? value.methodProgress as Record<string, unknown>
+        : {};
+      const selectedMethodId = 'selectedMethodId' in value && typeof value.selectedMethodId === 'string' ? value.selectedMethodId : undefined;
+      return { version: 1, methodProgress, selectedMethodId };
+    }
+  } catch { /* Ignore malformed local state and use the recipe default. */ }
+  return { version: 1, methodProgress: {} };
+}
+
+function goBack() {
+  if (router.canGoBack()) router.back();
+  else router.replace('/(tabs)');
+}
+
+function SectionTitle({ children }: { children: string }) {
+  const { colors } = useSettings();
+  return <Text accessibilityRole="header" style={[styles.sectionTitle, { color: colors.ink }]}>{children}</Text>;
+}
+
+function Bullet({ children }: { children: string }) {
+  const { colors } = useSettings();
+  return <View style={styles.bulletRow}><Text style={[styles.bullet, { color: colors.sage }]}>•</Text><Text style={[styles.body, { color: colors.ink }]}>{children}</Text></View>;
+}
+
+function RecipeSteps({ group, ingredients, scale, displayMode, unitPreferences, index }: {
+  group: RecipeInstructionGroup;
+  ingredients: Map<string, Ingredient>;
+  scale: ReturnType<typeof identityScale> | null;
+  displayMode: ReturnType<typeof useSettings>['displayMode'];
+  unitPreferences: ReturnType<typeof useSettings>['unitPreferences'];
+  index: number;
+}) {
   const { colors } = useSettings();
   return (
-    <Page title="Recipe" description="A destination for the native cookbook.">
-      <Pressable accessibilityRole="button" onPress={() => (router.canGoBack() ? router.back() : router.replace('/(tabs)'))} style={styles.back}>
-        <Text style={{ color: colors.action, fontSize: 16, fontWeight: '700' }}>Back to Mise</Text>
+    <View style={styles.group}>
+      <Text accessibilityRole="header" style={[styles.groupTitle, { color: colors.ink }]}>{group.name || `Method${index > 0 ? ` ${index + 1}` : ''}`}</Text>
+      {group.steps.map((step: RecipeStep, stepIndex: number) => (
+        <View key={step.id} style={styles.stepRow}>
+          <View style={[styles.stepNumber, { backgroundColor: colors.action }]}><Text style={[styles.stepNumberText, { color: colors.onAction }]}>{stepIndex + 1}</Text></View>
+          <View style={styles.stepCopy}>
+            <Text style={[styles.body, { color: colors.ink }]}>{step.content?.length
+              ? step.content.map((part, partIndex) => part.kind === 'text'
+                ? part.text
+                : formatInlineQuantity(ingredients.get(part.ingredientId), part, scale, displayMode, unitPreferences)).join('')
+              : step.text}</Text>
+            {step.duration?.display ? <Text style={[styles.stepMeta, { color: colors.muted }]}>Time: {step.duration.display}</Text> : null}
+            {step.temperatures?.map((temperature, temperatureIndex) => <Text key={`${step.id}-temperature-${temperatureIndex}`} style={[styles.stepMeta, { color: colors.muted }]}>{temperature.display}</Text>)}
+          </View>
+        </View>
+      ))}
+    </View>
+  );
+}
+
+export default function RecipeDetailScreen() {
+  const { id } = useLocalSearchParams<{ id: string }>();
+  const { colors, displayMode, unitPreferences } = useSettings();
+  const favorites = useFavorites();
+  const [record, setRecord] = useState<RecipeRecord | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
+  const [retryCount, setRetryCount] = useState(0);
+  const [selectedMethodId, setSelectedMethodId] = useState('');
+  const methodSaveQueue = useRef<Promise<void>>(Promise.resolve());
+  const [methodSaveError, setMethodSaveError] = useState(false);
+  const [targetServings, setTargetServings] = useState('');
+  const [photoFailed, setPhotoFailed] = useState(false);
+  const scrollViewRef = useRef<ScrollViewInstance>(null);
+  const sectionOffsets = useRef({ ingredients: 0, instructions: 0 });
+  const sectionReadOffsets = useRef({ ingredients: 0, instructions: 0 });
+  const programmaticSection = useRef<'ingredients' | 'instructions' | null>(null);
+  const programmaticOffset = useRef(0);
+
+  const jumpToSection = (section: 'ingredients' | 'instructions') => {
+    const y = sectionOffsets.current[section] + sectionReadOffsets.current[section];
+    programmaticSection.current = section;
+    programmaticOffset.current = y;
+    scrollViewRef.current?.scrollTo({ y, animated: true });
+  };
+
+  useEffect(() => {
+    let active = true;
+    sectionOffsets.current = { ingredients: 0, instructions: 0 };
+    sectionReadOffsets.current = { ingredients: 0, instructions: 0 };
+    programmaticSection.current = null;
+    const controller = new AbortController();
+    setLoading(true);
+    setRecord(null);
+    setError('');
+    setMethodSaveError(false);
+    setPhotoFailed(false);
+    void getRecipe(id, controller.signal).then(async (loaded) => {
+      const recipe = loaded.payload.recipe;
+      const methods = recipeMethods(recipe as RecipeWithMethods);
+      const fallback = recipe.defaultMethodId || methods[0]?.id || '';
+      let chosen = fallback;
+      try {
+        const stored = parseMethodState(await AsyncStorage.getItem(methodKey(loaded.id)));
+        if (stored.selectedMethodId && methods.some((method) => method.id === stored.selectedMethodId)) chosen = stored.selectedMethodId;
+      } catch {
+        if (active) setMethodSaveError(true);
+      }
+      if (!active) return;
+      setSelectedMethodId(chosen);
+      setTargetServings(defaultServingText(recipe));
+      setRecord(loaded);
+      setError('');
+    }).catch((reason: unknown) => {
+      if (active) setError(reason instanceof Error ? reason.message : 'The recipe could not be loaded.');
+    }).finally(() => {
+      if (active) setLoading(false);
+    });
+    return () => { active = false; controller.abort(); };
+  }, [id, retryCount]);
+
+  const rawRecipe = record?.payload.recipe;
+  const methods = useMemo(() => rawRecipe ? recipeMethods(rawRecipe as RecipeWithMethods) : [], [rawRecipe]);
+  const methodId = methods.some((method) => method.id === selectedMethodId) ? selectedMethodId : rawRecipe?.defaultMethodId || methods[0]?.id || '';
+  const recipe = useMemo(() => {
+    if (!rawRecipe) return null;
+    try { return projectRecipeMethod(rawRecipe as RecipeWithMethods, methodId || undefined) as Recipe; }
+    catch { return rawRecipe; }
+  }, [methodId, rawRecipe]);
+  const servings = recipe?.yield?.measurement;
+  const scale = servingScale(servings, targetServings) || identityScale();
+  const hasNumericYield = servings?.quantity?.kind === 'exact' && ['portion', 'serving'].includes(servings.unit || '') && servings.quantity.value.n > 0;
+  const servingScaleAvailable = servingScale(servings, targetServings) !== null;
+  const ingredientById = useMemo(() => new Map((recipe?.ingredientGroups || []).flatMap((group) => group.items.map((ingredient) => [ingredient.id, ingredient] as const))), [recipe]);
+  const photo = recipe?.photos?.find((candidate) => candidate.kind === 'external_url');
+
+  const updateMethod = (next: string) => {
+    if (!methods.some((method) => method.id === next)) return;
+    setSelectedMethodId(next);
+    setMethodSaveError(false);
+    void saveSelectedMethod(next).catch(() => setMethodSaveError(true));
+  };
+
+  const saveMethodAgain = () => {
+    if (!selectedMethodId) return;
+    setMethodSaveError(false);
+    void saveSelectedMethod(selectedMethodId).catch(() => setMethodSaveError(true));
+  };
+
+  async function saveSelectedMethod(next: string) {
+    const save = methodSaveQueue.current.catch(() => undefined).then(async () => {
+      const current = parseMethodState(await AsyncStorage.getItem(methodKey(id)));
+      await AsyncStorage.setItem(methodKey(id), JSON.stringify({ ...current, selectedMethodId: next } satisfies MethodState));
+    });
+    methodSaveQueue.current = save;
+    await save;
+  }
+
+  if (loading && !record) return <Page title="Recipe" description="Loading the selected recipe."><AppState kind="loading" title="Loading recipe" description="Reading the canonical recipe from your private cookbook." /></Page>;
+  if (error || !record || !recipe) return <Page title="Recipe unavailable" description="Return to your cookbook or retry the request."><AppState kind="error" title="Recipe unavailable" description={error || 'This recipe could not be loaded.'} actionLabel="Try again" onAction={() => setRetryCount((count) => count + 1)} /><Pressable accessibilityRole="button" onPress={goBack} style={[styles.backButton, { borderColor: colors.divider }]}><Text style={{ color: colors.action, fontWeight: '700' }}>Back to cookbook</Text></Pressable></Page>;
+
+  const firstImageUrl = photo?.reference;
+  return (
+    <Page
+      title={recipe.title}
+      description={[recipe.category, recipe.cuisine].filter(Boolean).join(' · ') || 'Recipe'}
+      scrollViewRef={scrollViewRef}
+      stickyHeader={<View accessibilityLabel="Recipe sections" style={[styles.sectionJump, { borderColor: colors.divider, backgroundColor: colors.page }]}>
+        <Pressable accessibilityRole="button" accessibilityLabel="Jump to ingredients" onPress={() => jumpToSection('ingredients')} style={[styles.sectionJumpButton, { borderColor: colors.divider, backgroundColor: colors.surface }]}><Text style={{ color: colors.action, fontWeight: '700' }}>Ingredients</Text></Pressable>
+        <Pressable accessibilityRole="button" accessibilityLabel="Jump to instructions" onPress={() => jumpToSection('instructions')} style={[styles.sectionJumpButton, { borderColor: colors.divider, backgroundColor: colors.surface }]}><Text style={{ color: colors.action, fontWeight: '700' }}>Instructions</Text></Pressable>
+      </View>}
+      onScroll={(event) => {
+        const y = event.nativeEvent.contentOffset.y;
+        const visibleSection = y >= sectionOffsets.current.instructions
+          ? 'instructions'
+          : y >= sectionOffsets.current.ingredients ? 'ingredients' : null;
+        if (programmaticSection.current) {
+          const target = programmaticSection.current;
+          if (visibleSection === target) {
+            sectionReadOffsets.current[target] = y - sectionOffsets.current[target];
+            if (Math.abs(y - programmaticOffset.current) <= 2) programmaticSection.current = null;
+          }
+          return;
+        }
+        if (visibleSection === 'ingredients') {
+          sectionReadOffsets.current.ingredients = y - sectionOffsets.current.ingredients;
+        } else if (visibleSection === 'instructions') {
+          sectionReadOffsets.current.instructions = y - sectionOffsets.current.instructions;
+        }
+      }}
+      onScrollEndDrag={() => { programmaticSection.current = null; }}
+      onMomentumScrollEnd={() => { programmaticSection.current = null; }}
+    >
+      <Pressable accessibilityRole="button" onPress={goBack} style={[styles.backButton, { borderColor: colors.divider }]}>
+        <Text style={{ color: colors.action, fontWeight: '700' }}>← Cookbook</Text>
       </Pressable>
-      <AppState kind="empty" title="Recipe details are next" description={`Recipe ${id} will be shown by MISE-66. No recipe content is loaded in this foundation screen.`} />
+      <View style={styles.actionRow}>
+        <Pressable accessibilityRole="button" accessibilityState={{ selected: favorites.isFavorite(id), disabled: !favorites.canWrite }} disabled={!favorites.canWrite} onPress={() => favorites.toggleFavorite(id)} style={[styles.favoriteButton, { backgroundColor: colors.action, opacity: favorites.canWrite ? 1 : 0.6 }]}>
+          <Text style={{ color: colors.onAction, fontWeight: '700' }}>{favorites.isFavorite(id) ? '★ Remove favorite' : '☆ Add favorite'}</Text>
+        </Pressable>
+        {recipe.yield?.display ? <Text style={[styles.meta, { color: colors.muted }]}>Yield: {recipe.yield.display}</Text> : null}
+      </View>
+      {favorites.loadError && <AppState kind="error" title="Favorite choices could not be read" description="Favorite changes are paused to protect saved choices. Retry loading before making changes." actionLabel="Retry loading favorites" onAction={favorites.retryLoad} />}
+      {favorites.saveError && <AppState kind="error" title="Favorite could not be saved" description="Your current choice is active for this session." actionLabel="Retry saving favorite" onAction={favorites.retrySave} />}
+      {methodSaveError && <AppState kind="error" title="Cooking method could not be saved" description="Your selected method is still active for this view." actionLabel="Retry saving method" onAction={saveMethodAgain} />}
+      {firstImageUrl && !photoFailed && <Image accessibilityLabel={photo?.caption || `${recipe.title} photo`} source={{ uri: firstImageUrl }} onError={() => setPhotoFailed(true)} resizeMode="cover" style={styles.photo} />}
+      {photoFailed && <AppState kind="empty" title="Photo unavailable" description={photo?.caption || 'The recipe photo could not be loaded.'} />}
+      {!firstImageUrl && recipe.photos?.length ? <AppState kind="empty" title="Photo unavailable" description="This photo reference is not currently served by the cookbook API." /> : null}
+      {recipe.description ? <Text style={[styles.description, { color: colors.muted }]}>{recipe.description}</Text> : null}
+      <View style={[styles.facts, { backgroundColor: colors.surface, borderColor: colors.divider }]}>
+      {[
+        ...Object.entries(recipe.times || {}).flatMap(([name, value]) => {
+          if (name === 'other' && Array.isArray(value)) return value.flatMap((entry) => 'label' in entry && 'duration' in entry ? [{ label: entry.label, display: entry.duration.display }] : []);
+          if (Array.isArray(value)) return value.flatMap((entry, index) => 'display' in entry ? [{ label: `${name} ${index + 1}`, display: entry.display }] : []);
+          return value && 'display' in value ? [{ label: name, display: value.display }] : [];
+        }),
+        ...Object.entries(recipe.methodTimes || {}).map(([name, value]) => ({ label: `${recipe.selectedMethod?.name || 'Method'} ${name}`, display: value.display })),
+      ].map((fact) => <View key={`${fact.label}-${fact.display}`} style={styles.fact}><Text style={[styles.factLabel, { color: colors.muted }]}>{fact.label}</Text><Text style={[styles.factValue, { color: colors.ink }]}>{fact.display}</Text></View>)}
+      </View>
+      {recipe.tags?.length ? <View accessibilityLabel="Recipe tags" style={styles.tags}>{recipe.tags.map((tag) => <View key={tag} style={[styles.tag, { backgroundColor: colors.surface, borderColor: colors.divider }]}><Text style={{ color: colors.ink, fontSize: 13 }}>{tag}</Text></View>)}</View> : null}
+
+      {methods.length > 0 && <View style={styles.group}>
+        <Text accessibilityRole="header" style={[styles.groupTitle, { color: colors.ink }]}>Cooking method</Text>
+        <View accessibilityRole="radiogroup" accessibilityLabel="Cooking method" style={styles.methodChoices}>
+          {methods.map((method) => {
+            const selected = method.id === methodId;
+            return <Pressable key={method.id} accessibilityRole="radio" accessibilityState={{ checked: selected }} onPress={() => updateMethod(method.id)} style={[styles.methodChip, { backgroundColor: selected ? colors.action : colors.surface, borderColor: selected ? colors.action : colors.divider }]}><Text style={{ color: selected ? colors.onAction : colors.ink, fontWeight: selected ? '700' : '500' }}>{method.name}{method.id === recipe.defaultMethodId ? ' · default' : ''}</Text></Pressable>;
+          })}
+        </View>
+      </View>}
+
+      <View testID="recipe-ingredients-section" onLayout={(event) => { sectionOffsets.current.ingredients = event.nativeEvent.layout.y; }} style={[styles.measurements, { backgroundColor: colors.surface, borderColor: colors.divider }]}>
+        <Text accessibilityRole="header" style={[styles.groupTitle, { color: colors.ink }]}>Ingredients and measurements</Text>
+        {hasNumericYield && <View style={styles.servingControls}>
+          <Text style={[styles.meta, { color: colors.ink }]}>Servings</Text>
+          <TextInput accessibilityLabel="Servings" keyboardType="decimal-pad" value={targetServings} onChangeText={setTargetServings} style={[styles.servingInput, { color: colors.ink, borderColor: colors.divider, backgroundColor: colors.page }]} />
+          <Pressable accessibilityRole="button" accessibilityLabel="Scale servings by half" disabled={!servingScaleAvailable || !multiplyTargetInput(targetServings, 1, 2)} onPress={() => { const next = multiplyTargetInput(targetServings, 1, 2); if (next) setTargetServings(next); }} style={[styles.scaleButton, { borderColor: colors.divider }]}><Text style={{ color: colors.action, fontWeight: '700' }}>½×</Text></Pressable>
+          <Pressable accessibilityRole="button" accessibilityLabel="Double servings" disabled={!servingScaleAvailable || !multiplyTargetInput(targetServings, 2, 1)} onPress={() => { const next = multiplyTargetInput(targetServings, 2, 1); if (next) setTargetServings(next); }} style={[styles.scaleButton, { borderColor: colors.divider }]}><Text style={{ color: colors.action, fontWeight: '700' }}>2×</Text></Pressable>
+          <Pressable accessibilityRole="button" accessibilityLabel="Triple servings" disabled={!servingScaleAvailable || !multiplyTargetInput(targetServings, 3, 1)} onPress={() => { const next = multiplyTargetInput(targetServings, 3, 1); if (next) setTargetServings(next); }} style={[styles.scaleButton, { borderColor: colors.divider }]}><Text style={{ color: colors.action, fontWeight: '700' }}>3×</Text></Pressable>
+        </View>}
+        {!hasNumericYield && <Text style={[styles.notice, { color: colors.muted }]}>Serving scaling is unavailable because this recipe has no numeric serving yield. Your saved measurement preference still applies.</Text>}
+        {hasNumericYield && !servingScaleAvailable && <Text style={[styles.notice, { color: colors.error }]}>Enter a serving count from ⅛ to 10,000. Ingredient amounts are shown at the original quantity.</Text>}
+        <Text style={[styles.preference, { color: colors.muted }]}>Measurements: {displayMode}</Text>
+        {recipe.ingredientGroups.map((group, groupIndex) => <View key={`ingredient-group-${groupIndex}`} style={styles.group}>
+          <Text accessibilityRole="header" style={[styles.groupTitle, { color: colors.ink }]}>{group.name || `Ingredients${recipe.ingredientGroups.length > 1 ? ` ${groupIndex + 1}` : ''}`}</Text>
+          {group.items.map((ingredient) => <View key={ingredient.id} style={styles.ingredientRow}>
+            <Text style={[styles.ingredientName, { color: colors.ink }]}>{formatIngredient(ingredient, scale, displayMode, unitPreferences)}</Text>
+            {ingredient.preparation ? <Text style={[styles.ingredientDetail, { color: colors.muted }]}>{ingredient.preparation}</Text> : null}
+            {ingredient.optional ? <Text style={[styles.optional, { color: colors.accentText }]}>Optional</Text> : null}
+          </View>)}
+        </View>)}
+      </View>
+
+      <View testID="recipe-instructions-section" onLayout={(event) => { sectionOffsets.current.instructions = event.nativeEvent.layout.y; }} style={styles.group}>
+        <SectionTitle>Instructions</SectionTitle>
+        {(recipe.instructionGroups || []).map((group, groupIndex) => <RecipeSteps key={`instruction-group-${groupIndex}`} group={group} index={groupIndex} ingredients={ingredientById} scale={scale} displayMode={displayMode} unitPreferences={unitPreferences} />)}
+      </View>
+      {recipe.equipment?.length ? <View style={styles.group}><SectionTitle>Equipment</SectionTitle>{recipe.equipment.map((item, index) => <Bullet key={`${item}-${index}`}>{item}</Bullet>)}</View> : null}
+      {recipe.notes?.length ? <View style={styles.group}><SectionTitle>Notes</SectionTitle>{recipe.notes.map((note, index) => <View key={`note-${index}`} style={styles.note}><Text style={[styles.noteKind, { color: colors.accentText }]}>{note.kind}</Text><Text style={[styles.body, { color: colors.ink }]}>{note.text}</Text></View>)}</View> : null}
+      {record.payload.provenance && <Text style={[styles.preference, { color: colors.muted }]}>Source: {record.payload.provenance.sourceTitle || record.payload.provenance.source || 'Recipe collection'}</Text>}
     </Page>
   );
 }
 
-const styles = StyleSheet.create({ back: { alignSelf: 'flex-start', minHeight: 44, justifyContent: 'center' } });
+function defaultServingText(recipe: Recipe): string {
+  const measurement = recipe.yield?.measurement;
+  const quantity = measurement?.quantity;
+  return quantity?.kind === 'exact' && ['portion', 'serving'].includes(measurement?.unit || '')
+    ? formatTargetInput(quantity.value)
+    : '';
+}
+
+const styles = StyleSheet.create({
+  backButton: { minHeight: 44, alignSelf: 'flex-start', justifyContent: 'center', borderWidth: 1, borderRadius: 10, paddingHorizontal: 14 },
+  actionRow: { flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: 12 },
+  sectionJump: { flexDirection: 'row', alignSelf: 'flex-start', flexWrap: 'wrap', gap: 8, borderWidth: 1, borderRadius: 12, padding: 6 },
+  sectionJumpButton: { minHeight: 44, justifyContent: 'center', borderWidth: 1, borderRadius: 9, paddingHorizontal: 14 },
+  favoriteButton: { minHeight: 44, justifyContent: 'center', borderRadius: 10, paddingHorizontal: 14 },
+  meta: { fontSize: 14 },
+  photo: { width: '100%', height: 220, borderRadius: 14, backgroundColor: '#d5d5cd' },
+  description: { fontSize: 16, lineHeight: 24 },
+  facts: { borderWidth: 1, borderRadius: 12, padding: 14, flexDirection: 'row', flexWrap: 'wrap', gap: 12 },
+  fact: { minWidth: '28%', gap: 2 },
+  factLabel: { fontSize: 12, textTransform: 'capitalize' },
+  factValue: { fontSize: 15, fontWeight: '600' },
+  tags: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
+  tag: { borderWidth: 1, borderRadius: 16, paddingVertical: 6, paddingHorizontal: 10 },
+  sectionTitle: { fontSize: 23, fontWeight: '700' },
+  group: { gap: 12 },
+  groupTitle: { fontSize: 18, fontWeight: '700' },
+  methodChoices: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
+  methodChip: { minHeight: 44, justifyContent: 'center', borderWidth: 1, borderRadius: 10, paddingHorizontal: 12 },
+  measurements: { borderWidth: 1, borderRadius: 14, padding: 16, gap: 14 },
+  servingControls: { flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: 8 },
+  servingInput: { minWidth: 80, minHeight: 44, borderWidth: 1, borderRadius: 8, paddingHorizontal: 10, fontSize: 16 },
+  scaleButton: { minWidth: 44, minHeight: 44, justifyContent: 'center', alignItems: 'center', borderWidth: 1, borderRadius: 8 },
+  notice: { fontSize: 14, lineHeight: 21 },
+  preference: { fontSize: 13 },
+  ingredientRow: { gap: 3, paddingVertical: 8, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: '#d5d5cd' },
+  ingredientName: { fontSize: 16, fontWeight: '600' },
+  ingredientDetail: { fontSize: 14 },
+  optional: { fontSize: 12, fontWeight: '700' },
+  stepRow: { flexDirection: 'row', alignItems: 'flex-start', gap: 12, paddingVertical: 8 },
+  stepNumber: { width: 32, height: 32, borderRadius: 16, alignItems: 'center', justifyContent: 'center', marginTop: 2 },
+  stepNumberText: { fontSize: 14, fontWeight: '700' },
+  stepCopy: { flex: 1, gap: 6 },
+  body: { fontSize: 16, lineHeight: 24 },
+  stepMeta: { fontSize: 14 },
+  bulletRow: { flexDirection: 'row', gap: 10 },
+  bullet: { fontSize: 20, lineHeight: 24 },
+  note: { gap: 4 },
+  noteKind: { fontSize: 13, fontWeight: '700', textTransform: 'capitalize' },
+});
