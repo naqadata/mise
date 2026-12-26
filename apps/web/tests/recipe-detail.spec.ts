@@ -1,5 +1,6 @@
 import { expect, test } from '@playwright/test';
 import { getDocument } from 'pdfjs-dist/legacy/build/pdf.mjs';
+import { readFile } from 'node:fs/promises';
 
 const recipe = {
   title: 'Synthetic Test Supper', description: 'A sanitized browser fixture.', category: 'Dinner', cuisine: 'Test Kitchen',
@@ -75,6 +76,30 @@ test('opens a direct recipe link on desktop and presents missing recipe recovery
   await expect(page.getByRole('button', { name: 'Back to cookbook' })).toBeVisible();
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   expect(errors).toEqual([]);
+});
+
+test('reader shows selected-method equipment and persists the selection across reload', async ({ page }) => {
+  const payload = JSON.parse(await readFile(new URL('../../../contracts/fixture-v3-synthetic.json', import.meta.url), 'utf8'));
+  const id = 'synthetic-v3-reader-selection';
+  await page.route('**/api/**', route => {
+    const path = new URL(route.request().url()).pathname;
+    if (path === '/api/health') return route.fulfill({ json: { service: 'mise-api', status: 'ok' } });
+    if (path === `/api/recipes/${id}`) return route.fulfill({ json: { id, revision: 1, payload } });
+    return route.abort();
+  });
+  await page.goto(`/?recipe=${id}`);
+  const equipment = page.getByRole('heading', { name: 'Equipment' }).locator('..');
+  await expect(equipment).toContainText('convection oven');
+  await expect(equipment).not.toContainText('smoker box');
+  await page.getByLabel('Cooking method').selectOption('smoked');
+  await expect(equipment).toContainText('smoker box');
+  await expect(equipment).toContainText('gas grill');
+  await expect(equipment).not.toContainText('convection oven');
+  const saved = await page.evaluate(key => JSON.parse(localStorage.getItem(key) || 'null'), `mise.cookMethods.v1.${encodeURIComponent(id)}`);
+  expect(saved.selectedMethodId).toBe('smoked');
+  await page.reload();
+  await expect(page.getByLabel('Cooking method')).toHaveValue('smoked');
+  await expect(page.getByRole('heading', { name: 'Equipment' }).locator('..')).toContainText('smoker box');
 });
 
 test('print view includes grouped ingredients and instructions regardless of selected mobile tab', async ({ page }, testInfo) => {

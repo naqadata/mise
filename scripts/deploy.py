@@ -26,6 +26,7 @@ RELEASE_PATHS = (
     "requirements.lock",
     "contracts/recipe-v1.schema.json",
     "contracts/recipe-v2.schema.json",
+    "contracts/recipe-v3.schema.json",
     "contracts/submission-v1.schema.json",
     "scripts/backup-transfer.sh",
     "scripts/backup-transfer-run.sh",

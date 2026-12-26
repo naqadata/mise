@@ -26,6 +26,7 @@ MAX_SAFE_INTEGER = 2**53 - 1
 SCHEMAS = {
     1: json.loads((ROOT / "contracts/recipe-v1.schema.json").read_text(encoding="utf-8")),
     2: json.loads((ROOT / "contracts/recipe-v2.schema.json").read_text(encoding="utf-8")),
+    3: json.loads((ROOT / "contracts/recipe-v3.schema.json").read_text(encoding="utf-8")),
 }
 ENVELOPE_SCHEMA = json.loads((ROOT / "contracts/submission-v1.schema.json").read_text(encoding="utf-8"))
 _format_checker = FormatChecker()
@@ -170,9 +171,9 @@ def _fraction(rational: dict[str, int | float]) -> Fraction:
 def resolve_quantity_reference(payload: dict[str, Any], reference: dict[str, Any]) -> dict[str, Any]:
     """Resolve an authored full/fraction reference without rounding or unit conversion."""
     validate_recipe(payload)
-    if payload["schemaVersion"] != 2 or reference.get("kind") != "ingredient_quantity":
-        raise ContractError("quantity reference requires a v2 recipe reference")
-    ingredient = next((item for group in payload["recipe"]["ingredientGroups"] for item in group["items"] if item["id"] == reference.get("ingredientId")), None)
+    if payload["schemaVersion"] not in (2, 3) or reference.get("kind") != "ingredient_quantity":
+        raise ContractError("quantity reference requires a v2 or v3 recipe reference")
+    ingredient = next((item for group in _all_ingredient_groups(payload) for item in group["items"] if item["id"] == reference.get("ingredientId")), None)
     if ingredient is None:
         raise ContractError("quantity reference ingredient does not exist")
     measurement = copy.deepcopy(ingredient["measurement"])
@@ -193,6 +194,56 @@ def resolve_quantity_reference(payload: dict[str, Any], reference: dict[str, Any
         else:
             raise ContractError("partial reference requires an exact or range quantity")
     return measurement
+
+
+def _all_ingredient_groups(payload: dict[str, Any]) -> list[dict[str, Any]]:
+    recipe = payload["recipe"]
+    groups = list(recipe["ingredientGroups"])
+    if payload["schemaVersion"] == 3 and "instructionSequence" in recipe:
+        for block in recipe["instructionSequence"]:
+            if block["kind"] == "method":
+                for method in block["methods"]:
+                    groups.extend(method.get("ingredientGroups", []))
+    return groups
+
+
+def _scoped_recipe_content(payload: dict[str, Any]) -> list[tuple[str | None, list[dict[str, Any]], list[dict[str, Any]]]]:
+    recipe = payload["recipe"]
+    if payload["schemaVersion"] != 3 or "instructionSequence" not in recipe:
+        return [(None, list(recipe["ingredientGroups"]), [step for group in recipe["instructionGroups"] for step in group["steps"]])]
+
+    shared_groups = list(recipe["ingredientGroups"])
+    scopes: list[tuple[str | None, list[dict[str, Any]], list[dict[str, Any]]]] = []
+    for block in recipe["instructionSequence"]:
+        if block["kind"] == "shared":
+            scopes.append((None, shared_groups, [step for group in block["groups"] for step in group["steps"]]))
+        else:
+            for method in block["methods"]:
+                scopes.append((method["id"], shared_groups + list(method.get("ingredientGroups", [])), [step for group in method["instructionGroups"] for step in group["steps"]]))
+    return scopes
+
+
+def project_recipe_method(payload: dict[str, Any], method_id: str | None = None) -> dict[str, Any]:
+    """Return a deterministic selected-method view without changing canonical data."""
+    validate_recipe(payload)
+    recipe = copy.deepcopy(payload["recipe"])
+    if payload["schemaVersion"] != 3 or "instructionSequence" not in recipe:
+        recipe["instructionGroups"] = recipe.get("instructionGroups", [])
+        return recipe
+    method_id = method_id or recipe["defaultMethodId"]
+    method_block = next(block for block in recipe["instructionSequence"] if block["kind"] == "method")
+    method = next((candidate for candidate in method_block["methods"] if candidate["id"] == method_id), None)
+    if method is None:
+        raise ContractError("selected method does not exist")
+    recipe["ingredientGroups"] += method.get("ingredientGroups", [])
+    recipe["instructionGroups"] = []
+    for block in recipe["instructionSequence"]:
+        recipe["instructionGroups"].extend(block["groups"] if block["kind"] == "shared" else next(item for item in block["methods"] if item["id"] == method_id)["instructionGroups"])
+    seen: set[str] = set()
+    recipe["equipment"] = [item for item in recipe.get("equipment", []) + method.get("equipment", []) if not (item.strip().casefold() in seen or seen.add(item.strip().casefold()))]
+    if method.get("times"):
+        recipe["methodTimes"] = method["times"]
+    return recipe
 
 
 def _validate_url(value: str, label: str) -> None:
@@ -219,10 +270,10 @@ def validate_recipe(payload: Any) -> dict[str, Any]:
     if errors:
         raise ContractError("schema: " + "; ".join(error.message for error in errors[:8]))
     recipe = payload["recipe"]
-    ingredient_groups = recipe["ingredientGroups"]
-    step_groups = recipe["instructionGroups"]
+    scopes = _scoped_recipe_content(payload)
+    ingredient_groups = _all_ingredient_groups(payload)
     ingredients = [item for group in ingredient_groups for item in group["items"]]
-    steps = [step for group in step_groups for step in group["steps"]]
+    steps = [step for _, _, scoped_steps in scopes for step in scoped_steps]
     if len(ingredients) > MAX_INGREDIENTS:
         raise ContractError("recipe exceeds 500 aggregate ingredients")
     if len(steps) > MAX_STEPS:
@@ -244,9 +295,13 @@ def validate_recipe(payload: Any) -> dict[str, Any]:
             raise ContractError(f"package size must be numeric: {item['id']}")
         if package and package["kind"] == "range" and _fraction(package["min"]) > _fraction(package["max"]):
             raise ContractError(f"package size range is inverted: {item['id']}")
-    for step in steps:
+    reference_ids: set[str] = set()
+    timer_ids: set[str] = set()
+    for method_id, scoped_groups, scoped_steps in scopes:
+      scoped_ingredient_ids = {item["id"] for group in scoped_groups for item in group["items"]}
+      for step in scoped_steps:
         refs = step.get("ingredientIds", [])
-        if len(refs) != len(set(refs)) or not set(refs) <= set(ingredient_ids):
+        if len(refs) != len(set(refs)) or not set(refs) <= scoped_ingredient_ids:
             raise ContractError(f"step ingredient references must be unique and resolve: {step['id']}")
         duration = step.get("duration", {})
         if "maxSeconds" in duration and duration["minSeconds"] > duration["maxSeconds"]:
@@ -254,30 +309,35 @@ def validate_recipe(payload: Any) -> dict[str, Any]:
         for temperature in step.get("temperatures", []):
             if "max" in temperature and temperature["min"] > temperature["max"]:
                 raise ContractError(f"temperature range is inverted: {step['id']}")
-    if version == 2:
-        reference_ids: set[str] = set()
-        timer_ids: set[str] = set()
-        for step in steps:
-            if "content" in step:
-                if "".join(part.get("text", part.get("original", "")) for part in step["content"]) != step["text"]:
-                    raise ContractError(f"step content must reproduce original text: {step['id']}")
-                for part in step["content"]:
-                    if part["kind"] != "ingredient_quantity":
-                        continue
-                    if part["id"] in reference_ids or part["ingredientId"] not in set(ingredient_ids):
-                        raise ContractError(f"ingredient quantity reference must be unique and resolve: {step['id']}")
-                    reference_ids.add(part["id"])
-                    if part["quantity"]["kind"] == "fraction":
-                        fraction = part["quantity"]["value"]
-                        if _fraction(fraction) > 1:
-                            raise ContractError(f"ingredient quantity fraction must not exceed one: {part['id']}")
-                        measurement = next(item["measurement"] for item in ingredients if item["id"] == part["ingredientId"])
-                        if measurement["quantity"]["kind"] not in ("exact", "range"):
-                            raise ContractError(f"partial reference requires numeric ingredient quantity: {part['id']}")
-            for suggestion in step.get("timerSuggestions", []):
-                if suggestion["id"] in timer_ids:
-                    raise ContractError(f"timer suggestion IDs must be unique: {suggestion['id']}")
-                timer_ids.add(suggestion["id"])
+        if version in (2, 3) and "content" in step:
+            if "".join(part.get("text", part.get("original", "")) for part in step["content"]) != step["text"]:
+                raise ContractError(f"step content must reproduce original text: {step['id']}")
+            for part in step["content"]:
+                if part["kind"] != "ingredient_quantity":
+                    continue
+                if part["id"] in reference_ids or part["ingredientId"] not in scoped_ingredient_ids:
+                    raise ContractError(f"ingredient quantity reference must be unique and resolve: {step['id']}")
+                reference_ids.add(part["id"])
+                if part["quantity"]["kind"] == "fraction":
+                    fraction = part["quantity"]["value"]
+                    if _fraction(fraction) > 1:
+                        raise ContractError(f"ingredient quantity fraction must not exceed one: {part['id']}")
+                    measurement = next(item["measurement"] for item in ingredients if item["id"] == part["ingredientId"])
+                    if measurement["quantity"]["kind"] not in ("exact", "range"):
+                        raise ContractError(f"partial reference requires numeric ingredient quantity: {part['id']}")
+        for suggestion in step.get("timerSuggestions", []):
+            if suggestion["id"] in timer_ids:
+                raise ContractError(f"timer suggestion IDs must be unique: {suggestion['id']}")
+            timer_ids.add(suggestion["id"])
+    if version == 3 and "instructionSequence" in recipe:
+        blocks = recipe["instructionSequence"]
+        method_blocks = [block for block in blocks if block["kind"] == "method"]
+        if len(method_blocks) != 1:
+            raise ContractError("v3 recipes require exactly one method selection block")
+        methods = method_blocks[0]["methods"]
+        method_ids = [method["id"] for method in methods]
+        if len(method_ids) != len(set(method_ids)) or recipe["defaultMethodId"] not in set(method_ids):
+            raise ContractError("method IDs must be unique and defaultMethodId must name a method")
     for field in ("sourceUrl",):
         if field in payload["provenance"]:
             _validate_url(payload["provenance"][field], field)

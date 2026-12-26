@@ -6,6 +6,7 @@ import {
   ContractError,
   normalizeRationals,
   parseStrictJson,
+  projectRecipeMethod,
   resolveQuantityReference,
   validateEnvelope,
   validateRecipe,
@@ -14,6 +15,7 @@ import {
 const root = new URL('../contracts/', import.meta.url);
 const fixture = JSON.parse(await readFile(new URL('fixture-synthetic-a.json', root), 'utf8'));
 const fixtureV2 = JSON.parse(await readFile(new URL('fixture-v2-synthetic.json', root), 'utf8'));
+const fixtureV3 = JSON.parse(await readFile(new URL('fixture-v3-synthetic.json', root), 'utf8'));
 const positive = await Promise.all(['fixture-synthetic-a.json', 'fixture-synthetic-b.json', 'fixture-synthetic-c.json'].map(async (name) => JSON.parse(await readFile(new URL(name, root), 'utf8'))));
 const envelope = JSON.parse(await readFile(new URL('fixture-envelope-synthetic.json', root), 'utf8'));
 const envelopeV2 = JSON.parse(await readFile(new URL('fixture-envelope-v2-synthetic.json', root), 'utf8'));
@@ -37,6 +39,20 @@ test('accepts the portable synthetic recipe and envelope', () => {
   for (const item of positive) assert.equal(validateRecipe(item), item);
   assert.equal(validateEnvelope(envelope), envelope);
   assert.equal(validateEnvelope(envelopeV2), envelopeV2);
+});
+
+test('v3 validates shared and method content and projects only the selected additions', () => {
+  assert.equal(validateRecipe(fixtureV3).schemaVersion, 3);
+  const oven = projectRecipeMethod(fixtureV3);
+  const smoked = projectRecipeMethod(fixtureV3, 'smoked');
+  assert.deepEqual(oven.ingredientGroups.flatMap((group) => group.items).map((item) => item.id), ['tomato','flour','salt','oil']);
+  assert.equal(smoked.ingredientGroups.flatMap((group) => group.items).at(-1).id, 'pecan-chips');
+  assert.deepEqual(oven.instructionGroups.flatMap((group) => group.steps).map((step) => step.id), ['prep','cook-oven','rest']);
+  assert.ok(!oven.equipment.includes('smoker box'));
+  assert.ok(smoked.equipment.includes('smoker box'));
+  const invalid = structuredClone(fixtureV3);
+  invalid.recipe.instructionSequence[1].methods[0].instructionGroups[0].steps[0].ingredientIds.push('pecan-chips');
+  assert.throws(() => validateRecipe(invalid), ContractError);
 });
 
 test('shared v2 conformance fixture validates and keeps repeated quantity references independent', () => {

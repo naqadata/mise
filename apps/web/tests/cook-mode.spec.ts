@@ -1,5 +1,6 @@
 import { expect, test } from '@playwright/test';
 import { createKitchenTimer } from '../src/KitchenTimerModel';
+import { readFile } from 'node:fs/promises';
 
 const recipeId = 'synthetic-cook-mode-recipe';
 const recipe = {
@@ -265,6 +266,78 @@ test('short landscape cook mode keeps wake and timer controls clear of floating 
   const overflow = await page.evaluate(() => Array.from(document.querySelectorAll('*')).filter(element => { const bounds = element.getBoundingClientRect(); return bounds.left < -1 || bounds.right > innerWidth + 1; }).map(element => { const bounds = element.getBoundingClientRect(); return `${element.tagName.toLowerCase()}.${String(element.className).replaceAll(' ', '.')}[${element.textContent?.trim().slice(0, 30)}] ${Math.round(bounds.left)}..${Math.round(bounds.right)} parent=${element.parentElement?.className}`; }));
   expect(overflow, JSON.stringify(overflow)).toEqual([]);
   await page.screenshot({ path: testInfo.outputPath('cook-mode-short-landscape.png'), fullPage: true });
+});
+
+test('v3 method projection hides other additions and preserves method progress across confirmed switches', async ({ page }) => {
+  const payload = JSON.parse(await readFile(new URL('../../../contracts/fixture-v3-synthetic.json', import.meta.url), 'utf8'));
+  const sourceRecord = { id: recipeId, revision: 1, payload };
+  await page.route('**/api/**', route => {
+    const path = new URL(route.request().url()).pathname;
+    if (path === '/api/health') return route.fulfill({ json: { service: 'mise-api', status: 'ok' } });
+    if (path === `/api/recipes/${recipeId}`) return route.fulfill({ json: sourceRecord });
+    return route.abort();
+  });
+  await page.goto(`/?recipe=${recipeId}`);
+  const method = page.getByRole('combobox', { name: 'Cooking method' });
+  await expect(method).toHaveValue('oven');
+  await expect(page.getByText('pecan chips')).toHaveCount(0);
+  await page.getByRole('button', { name: 'Start cooking' }).click();
+  const mode = page.getByRole('region', { name: 'Cooking mode' });
+  await mode.getByRole('button', { name: /Roast in the convection oven/ }).click();
+  await mode.getByRole('checkbox', { name: /tomatoes/ }).check();
+  await mode.getByRole('combobox', { name: 'Cooking method' }).selectOption('smoked');
+  await page.getByRole('dialog', { name: 'Switch cooking method?' }).getByRole('button', { name: 'Switch method' }).click();
+  await expect(mode.getByRole('checkbox', { name: /tomatoes/ })).toBeChecked();
+  await expect(mode.getByRole('checkbox', { name: /pecan chips/ })).toBeVisible();
+  await expect(mode.getByRole('button', { name: /Smoke over pecan chips/ })).toBeVisible();
+  await mode.getByRole('checkbox', { name: /pecan chips/ }).check();
+  await mode.getByRole('combobox', { name: 'Cooking method' }).selectOption('oven');
+  await page.getByRole('dialog', { name: 'Switch cooking method?' }).getByRole('button', { name: 'Switch method' }).click();
+  await expect(mode.getByRole('button', { name: /Roast in the convection oven/ })).toHaveAttribute('aria-current', 'step');
+  await mode.getByRole('combobox', { name: 'Cooking method' }).selectOption('smoked');
+  await page.getByRole('dialog', { name: 'Switch cooking method?' }).getByRole('button', { name: 'Switch method' }).click();
+  await expect(mode.getByRole('checkbox', { name: /pecan chips/ })).toBeChecked();
+});
+
+test('reload preserves a nondefault method-only active marker instead of migrating the default fallback over it', async ({ page }) => {
+  const payload = JSON.parse(await readFile(new URL('../../../contracts/fixture-v3-synthetic.json', import.meta.url), 'utf8'));
+  await page.route('**/api/**', route => {
+    const path = new URL(route.request().url()).pathname;
+    if (path === '/api/health') return route.fulfill({ json: { service: 'mise-api', status: 'ok' } });
+    if (path === `/api/recipes/${recipeId}`) return route.fulfill({ json: { id: recipeId, revision: 1, payload } });
+    return route.abort();
+  });
+  await page.goto(`/?recipe=${recipeId}`);
+  await page.getByRole('button', { name: 'Start cooking' }).click();
+  const mode = page.getByRole('region', { name: 'Cooking mode' });
+  await mode.getByRole('combobox', { name: 'Cooking method' }).selectOption('smoked');
+  await page.getByRole('dialog', { name: 'Switch cooking method?' }).getByRole('button', { name: 'Switch method' }).click();
+  const smokedStep = mode.getByRole('button', { name: /Smoke over pecan chips/ });
+  await smokedStep.click();
+  await expect(smokedStep).toHaveAttribute('aria-current', 'step');
+  await page.getByRole('button', { name: 'Exit cooking' }).click();
+  await page.reload();
+  await expect(page.getByLabel('Cooking method')).toHaveValue('smoked');
+  await page.getByRole('button', { name: 'Start cooking' }).click();
+  const resumed = page.getByRole('region', { name: 'Cooking mode' });
+  await expect(resumed.getByRole('button', { name: /Smoke over pecan chips/ })).toHaveAttribute('aria-current', 'step');
+});
+
+test('first v1 session migrates onto the default method when no method progress exists yet', async ({ page }) => {
+  const payload = JSON.parse(await readFile(new URL('../../../contracts/fixture-v3-synthetic.json', import.meta.url), 'utf8'));
+  await page.addInitScript(({ id }) => localStorage.setItem(`mise.cookSession.v1.${encodeURIComponent(id)}`, JSON.stringify({ version: 1, recipeId: id, recipeRevision: 1, activeStepId: 'prep', checkedIngredientIds: ['tomato'], targetServings: '4' })), { id: recipeId });
+  await page.route('**/api/**', route => {
+    const path = new URL(route.request().url()).pathname;
+    if (path === '/api/health') return route.fulfill({ json: { service: 'mise-api', status: 'ok' } });
+    if (path === `/api/recipes/${recipeId}`) return route.fulfill({ json: { id: recipeId, revision: 1, payload } });
+    return route.abort();
+  });
+  await page.goto(`/?recipe=${recipeId}`);
+  await expect(page.getByLabel('Cooking method')).toHaveValue('oven');
+  await page.getByRole('button', { name: 'Start cooking' }).click();
+  const mode = page.getByRole('region', { name: 'Cooking mode' });
+  await expect(mode.getByRole('button', { name: /Prepare the shared base/ })).toHaveAttribute('aria-current', 'step');
+  await expect(mode.getByRole('checkbox', { name: /tomatoes/ })).toBeChecked();
 });
 
 test('finished timer alert stays visible after closing the panel and switching recipes without sound', async ({ page }) => {

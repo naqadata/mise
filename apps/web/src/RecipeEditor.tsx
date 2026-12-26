@@ -1,8 +1,10 @@
 import { useEffect, useState } from 'react';
 
-type RecipeDoc = { schemaVersion: 1; provenance: Record<string, unknown>; recipe: Record<string, unknown> & {
+type RecipeDoc = { schemaVersion: 1 | 2 | 3; provenance: Record<string, unknown>; recipe: Record<string, unknown> & {
   title: string; description?: string; category?: string; tags?: string[]; ingredientGroups: { name?: string; items: { id: string; name: string; display: string; measurement: Record<string, unknown>; optional: boolean; [key: string]: unknown }[] }[];
-  instructionGroups: { name?: string; steps: { id: string; text: string; content?: unknown[]; timerSuggestions?: { id: string; label: string; seconds: number }[]; [key: string]: unknown }[] }[]; notes?: { kind: 'tip' | 'storage' | 'variation' | 'substitution' | 'other'; text: string }[];
+  instructionGroups?: { name?: string; steps: { id: string; text: string; content?: unknown[]; timerSuggestions?: { id: string; label: string; seconds: number }[]; [key: string]: unknown }[] }[];
+  instructionSequence?: ({ kind: 'shared'; groups: NonNullable<RecipeDoc['recipe']['instructionGroups']> } | { kind: 'method'; methods: { id: string; name: string; ingredientGroups?: RecipeDoc['recipe']['ingredientGroups']; instructionGroups: NonNullable<RecipeDoc['recipe']['instructionGroups']>; [key: string]: unknown }[] })[];
+  defaultMethodId?: string; notes?: { kind: 'tip' | 'storage' | 'variation' | 'substitution' | 'other'; text: string }[];
 } };
 type RecordData = { id: string; revision: number; payload: RecipeDoc };
 type Taxonomy = { categories: string[]; tags: string[] };
@@ -10,6 +12,7 @@ type Measure = { quantity: { kind: 'unspecified' | 'qualitative' | 'exact' | 'ra
 type StepContentPart = { kind: 'text'; text: string } | { kind: 'ingredient_quantity'; id: string; ingredientId: string; original: string; quantity: { kind: 'full' } | { kind: 'fraction'; value: { n: number; d: number } } };
 type TimerSuggestion = { id: string; label: string; seconds: number };
 type EditableStep = { id: string; text: string; content?: StepContentPart[]; timerSuggestions?: TimerSuggestion[]; [key: string]: unknown };
+type RecipeMethodDoc = { id: string; name: string; ingredientGroups?: RecipeDoc['recipe']['ingredientGroups']; instructionGroups: NonNullable<RecipeDoc['recipe']['instructionGroups']>; [key: string]: unknown };
 const units = ['g','kg','mg','oz_mass','lb','ml','l','tsp_us','tbsp_us','cup_us','fl_oz_us','pt_us','qt_us','gal_us','count','clove','leaf','can','package','slice','stick','pinch','dash','serving','portion','item','loaf','batch','other'];
 
 function MeasurementFields({ value, onChange }: { value: Measure; onChange: (next: Measure) => void }) {
@@ -154,6 +157,9 @@ export function RecipeEditor({ id, duplicateId, onCancel, onSaved }: { id?: stri
   const [busy, setBusy] = useState(false);
   const [pendingInstructionReviews, setPendingInstructionReviews] = useState<Set<string>>(() => new Set());
   const [editorEpoch, setEditorEpoch] = useState(0);
+  const [editorMethodId, setEditorMethodId] = useState('');
+  const [instructionScope, setInstructionScope] = useState('');
+  const [ingredientScope, setIngredientScope] = useState('shared');
   const [error, setError] = useState('');
   const [taxonomy, setTaxonomy] = useState<Taxonomy>({ categories: [], tags: [] });
   const [tagsText, setTagsText] = useState('');
@@ -162,6 +168,45 @@ export function RecipeEditor({ id, duplicateId, onCancel, onSaved }: { id?: stri
   const [conflict, setConflict] = useState(false);
 
   function setRecipe(update: (recipe: RecipeDoc['recipe']) => RecipeDoc['recipe']) { setDoc(old => ({ ...old, recipe: update(old.recipe) })); }
+  function setInstructionGroups(update: (groups: NonNullable<RecipeDoc['recipe']['instructionGroups']>) => NonNullable<RecipeDoc['recipe']['instructionGroups']>) {
+    setRecipe(recipe => !recipe.instructionSequence
+      ? { ...recipe, instructionGroups: update(recipe.instructionGroups || []) }
+      : { ...recipe, instructionSequence: recipe.instructionSequence.map((block, index) => {
+          if (instructionScope.startsWith('shared-') && block.kind === 'shared' && index === Number(instructionScope.slice(7))) return { ...block, groups: update(block.groups) };
+          if (block.kind === 'method') return { ...block, methods: block.methods.map(method => method.id === instructionScope ? { ...method, instructionGroups: update(method.instructionGroups) } : method) };
+          return block;
+        }) });
+  }
+  function setIngredientGroups(update: (groups: RecipeDoc['recipe']['ingredientGroups']) => RecipeDoc['recipe']['ingredientGroups']) {
+    setRecipe(recipe => ingredientScope === 'shared' || !recipe.instructionSequence
+      ? { ...recipe, ingredientGroups: update(recipe.ingredientGroups) }
+      : { ...recipe, instructionSequence: recipe.instructionSequence.map(block => block.kind === 'method'
+          ? { ...block, methods: block.methods.map(method => method.id === ingredientScope ? { ...method, ingredientGroups: update(method.ingredientGroups || []) } : method) }
+          : block) });
+  }
+  function setMethods(update: (methods: RecipeMethodDoc[]) => RecipeMethodDoc[]) {
+    setRecipe(recipe => ({ ...recipe, instructionSequence: (recipe.instructionSequence || []).map(block => block.kind === 'method' ? { ...block, methods: update(block.methods) } : block) }));
+  }
+  function createAlternativeMethods() {
+    const methodId = () => `method_${crypto.randomUUID().replaceAll('-', '').slice(0, 20)}`;
+    const ovenId = methodId();
+    const grillId = methodId();
+    setEditorMethodId(ovenId); setInstructionScope(ovenId);
+    setDoc(old => {
+      const method = (id: string, name: string): RecipeMethodDoc => ({ id, name, instructionGroups: [{ steps: [{ id: `step_${crypto.randomUUID().replaceAll('-', '').slice(0, 20)}`, text: '' }] }] });
+      const { instructionGroups, ...rest } = old.recipe;
+      return { ...old, schemaVersion: 3, recipe: { ...rest, instructionSequence: [{ kind: 'shared', groups: instructionGroups || [] }, { kind: 'method', methods: [method(ovenId, 'Oven'), method(grillId, 'Grill')] }], defaultMethodId: ovenId } };
+    });
+  }
+  function addMethod() {
+    const id = `method_${crypto.randomUUID().replaceAll('-', '').slice(0, 20)}`;
+    setMethods(methods => [...methods, { id, name: `Method ${methods.length + 1}`, instructionGroups: [{ steps: [{ id: `step_${crypto.randomUUID().replaceAll('-', '').slice(0, 20)}`, text: '' }] }] }]);
+  }
+  function addSharedSection() {
+    const index = doc.recipe.instructionSequence?.length || 0;
+    setRecipe(recipe => ({ ...recipe, instructionSequence: [...(recipe.instructionSequence || []), { kind: 'shared', groups: [{ name: 'Finish', steps: [{ id: `step_${crypto.randomUUID().replaceAll('-', '').slice(0, 20)}`, text: '' }] }] }] }));
+    setInstructionScope(`shared-${index}`);
+  }
   useEffect(() => {
     let active = true;
     fetch('/api/taxonomy', { cache: 'no-store' }).then(response => response.json() as Promise<Taxonomy>).then(value => { if (active) setTaxonomy(value); }).catch(() => undefined);
@@ -173,6 +218,8 @@ export function RecipeEditor({ id, duplicateId, onCancel, onSaved }: { id?: stri
       if (!active) return;
       const next = structuredClone(data.payload);
       setDoc(next); setRevision(Number(etag?.replaceAll('"', '') || data.revision));
+      const defaultMethod = next.recipe.defaultMethodId || next.recipe.instructionSequence?.find(block => block.kind === 'method')?.methods[0]?.id || '';
+      setEditorMethodId(defaultMethod); setInstructionScope(defaultMethod);
       setTagsText(next.recipe.tags?.join(', ') || ''); setNotesText((next.recipe.notes || []).map(note => note.text).join('\n'));
       setBaseline(JSON.stringify(next)); setLoaded(true);
     }).catch(reason => { if (active) { setError(reason instanceof Error ? reason.message : 'The recipe could not be loaded.'); setLoadFailed(true); setLoaded(true); } });
@@ -196,8 +243,11 @@ export function RecipeEditor({ id, duplicateId, onCancel, onSaved }: { id?: stri
     const category = taxonomy.categories.find(value => value.normalize('NFKC').toLocaleLowerCase().replace(/\s+/g, ' ') === normalizedCategory.normalize('NFKC').toLocaleLowerCase().replace(/\s+/g, ' ')) || normalizedCategory;
     const recipe = { ...doc.recipe, title: doc.recipe.title.trim(), category: duplicateId ? doc.recipe.category : category || undefined, tags: duplicateId && tagsText === (doc.recipe.tags || []).join(', ') ? doc.recipe.tags : tags, notes: duplicateId && notesText === (doc.recipe.notes || []).map(note => note.text).join('\n') ? doc.recipe.notes : notes };
     if (!recipe.title) { setError('Add a recipe title before saving.'); return; }
-    if (!recipe.ingredientGroups.some(group => group.items.length && group.items.every(item => item.name.trim() && item.display.trim()))) { setError('Each ingredient needs a name and quantity or display text.'); return; }
-    if (!recipe.instructionGroups.some(group => group.steps.length && group.steps.every(step => step.text.trim()))) { setError('Each instruction needs text.'); return; }
+    const methodBlocks = recipe.instructionSequence?.filter((block): block is Extract<NonNullable<RecipeDoc['recipe']['instructionSequence']>[number], { kind: 'method' }> => block.kind === 'method') || [];
+    const hasCompleteGroup = (ingredients: RecipeDoc['recipe']['ingredientGroups']) => ingredients.some(group => group.items.length && group.items.every(item => item.name.trim() && item.display.trim()));
+    if (!hasCompleteGroup(recipe.ingredientGroups) || methodBlocks.some(block => block.methods.some(method => method.ingredientGroups?.length && !hasCompleteGroup(method.ingredientGroups)))) { setError('Each ingredient scope needs a complete ingredient group.'); return; }
+    const instructionSets = methodBlocks.length ? methodBlocks.flatMap(block => block.methods.map(method => method.instructionGroups)) : [recipe.instructionGroups || []];
+    if (instructionSets.some(instructions => !instructions.some(group => group.steps.length && group.steps.every(step => step.text.trim())))) { setError('Each cooking method needs at least one complete instruction group.'); return; }
     const payload: RecipeDoc = { ...doc, recipe };
     setBusy(true);
     try {
@@ -244,6 +294,8 @@ export function RecipeEditor({ id, duplicateId, onCancel, onSaved }: { id?: stri
       if (!response.ok) throw new Error('The latest recipe could not be loaded.');
       const latest = await response.json() as RecordData;
       setDoc(structuredClone(latest.payload)); setRevision(latest.revision);
+      const defaultMethod = latest.payload.recipe.defaultMethodId || latest.payload.recipe.instructionSequence?.find(block => block.kind === 'method')?.methods[0]?.id || '';
+      setEditorMethodId(defaultMethod); setInstructionScope(defaultMethod);
       setTagsText(latest.payload.recipe.tags?.join(', ') || ''); setNotesText((latest.payload.recipe.notes || []).map(note => note.text).join('\n'));
       setBaseline(JSON.stringify(latest.payload)); setPendingInstructionReviews(new Set()); setEditorEpoch(value => value + 1); setConflict(false); setError('');
     } catch (reason) { setError(reason instanceof Error ? reason.message : 'The latest recipe could not be loaded.'); }
@@ -252,9 +304,16 @@ export function RecipeEditor({ id, duplicateId, onCancel, onSaved }: { id?: stri
 
   if (!loaded) return <section className="detail-message" aria-live="polite"><h2>Loading editor…</h2></section>;
   if (loadFailed) return <section className="detail-message" role="alert"><h2>Recipe unavailable</h2><p>{error}</p><button onClick={onCancel}>{duplicateId ? 'Back to recipe' : 'Back to cookbook'}</button></section>;
-  const groups = doc.recipe.ingredientGroups;
-  const instructionGroups = doc.recipe.instructionGroups;
-  const ingredientNames = new Map(groups.flatMap(group => group.items.map(item => [item.id, item.name] as const)));
+  const sharedGroups = doc.recipe.ingredientGroups;
+  const methodBlocks = doc.recipe.instructionSequence?.filter((block): block is Extract<NonNullable<RecipeDoc['recipe']['instructionSequence']>[number], { kind: 'method' }> => block.kind === 'method') || [];
+  const methods = methodBlocks.flatMap(block => block.methods);
+  const selectedMethod = methods.find(method => method.id === editorMethodId) || methods[0];
+  const groups = ingredientScope === 'shared' || !methods.length ? sharedGroups : methods.find(method => method.id === ingredientScope)?.ingredientGroups || [];
+  const instructionGroups = methods.length
+    ? doc.recipe.instructionSequence?.flatMap((block, index) => instructionScope === `shared-${index}` && block.kind === 'shared' ? [block.groups] : block.kind === 'method' ? block.methods.filter(method => method.id === instructionScope).map(method => method.instructionGroups) : [])[0] || selectedMethod?.instructionGroups || []
+    : doc.recipe.instructionGroups || [];
+  const instructionScopes = doc.recipe.instructionSequence?.flatMap((block, index) => block.kind === 'shared' ? [{ id: `shared-${index}`, label: `Shared steps · section ${index + 1}` }] : block.methods.map(method => ({ id: method.id, label: method.name }))) || [];
+  const ingredientNames = new Map([...sharedGroups, ...methods.flatMap(method => method.ingredientGroups || [])].flatMap(group => group.items.map(item => [item.id, item.name] as const)));
   return <form className="recipe-editor" onSubmit={save} aria-busy={busy}>
     <button type="button" className="detail-back" onClick={leave}>← Cancel</button>
     <p className="eyebrow">RECIPE EDITOR</p><h1>{id ? 'Edit recipe' : duplicateId ? 'Duplicate recipe' : 'New recipe'}</h1>
@@ -267,17 +326,25 @@ export function RecipeEditor({ id, duplicateId, onCancel, onSaved }: { id?: stri
         <label>Tags, separated by commas<input list="recipe-tags" style={inputStyle} value={tagsText} onChange={event => setTagsText(event.target.value)} /><datalist id="recipe-tags">{taxonomy.tags.map(value => <option key={value} value={value} />)}</datalist></label></div>
       <label>Yield<input style={inputStyle} value={String((doc.recipe.yield as { display?: string } | undefined)?.display || '')} onChange={event => setRecipe(recipe => ({ ...recipe, yield: event.target.value ? { ...(recipe.yield as object || {}), display: event.target.value } : undefined }))} /></label>
     </fieldset>
+    {!doc.recipe.instructionSequence && <fieldset className="editor-card" disabled={!!duplicate || busy}><legend>Alternative cooking methods</legend><p className="editor-hint">Move the current instructions into shared preparation, then add named methods with their own steps. Existing ingredient and step IDs stay intact.</p><button type="button" className="secondary" onClick={createAlternativeMethods}>Create alternative methods</button></fieldset>}
+    {methods.length > 0 && <fieldset className="editor-card" disabled={!!duplicate || busy}><legend>Manage cooking methods</legend><label>Default method<select style={inputStyle} value={String(doc.recipe.defaultMethodId || '')} onChange={event => setRecipe(recipe => ({ ...recipe, defaultMethodId: event.target.value }))}>{methods.map(method => <option key={method.id} value={method.id}>{method.name || 'Unnamed method'}</option>)}</select></label><p className="editor-hint">The default opens first in recipe detail and cook mode. Keep at least two methods.</p>
+      {methods.map((method, index) => <div className="editable-group" key={method.id}><label>{`Method ${index + 1} name`}<input required maxLength={200} style={inputStyle} value={method.name} onChange={event => setMethods(current => current.map(value => value.id === method.id ? { ...value, name: event.target.value } : value))} /></label><button type="button" className="secondary" disabled={methods.length <= 2 || busy} onClick={() => { const next = methods.filter(value => value.id !== method.id); setMethods(() => next); if (doc.recipe.defaultMethodId === method.id) setRecipe(recipe => ({ ...recipe, defaultMethodId: next[0].id })); if (instructionScope === method.id) { setInstructionScope(next[0].id); setEditorMethodId(next[0].id); } }}>Remove method</button></div>)}
+      <button type="button" className="secondary" disabled={methods.length >= 20} onClick={addMethod}>Add method</button>
+    </fieldset>}
     <fieldset className="editor-card" disabled={!!duplicate || busy}><legend>Ingredients</legend><p className="editor-hint">Keep quantities and original units as shown. Group order is preserved in the saved recipe.</p>
-      {groups.map((group, gi) => <section className="editable-group" key={`i-${gi}`}><div className="editor-group-head"><label>Group name<input style={inputStyle} value={group.name || ''} onChange={event => setRecipe(recipe => ({ ...recipe, ingredientGroups: recipe.ingredientGroups.map((value, i) => i === gi ? { ...value, name: event.target.value || undefined } : value) }))} /></label><button type="button" className="secondary" disabled={gi === 0 || busy} aria-label={`Move ingredient group ${gi + 1} up`} onClick={() => setRecipe(recipe => { const next = [...recipe.ingredientGroups]; [next[gi - 1], next[gi]] = [next[gi], next[gi - 1]]; return { ...recipe, ingredientGroups: next }; })}>↑</button></div>
-        {group.items.map((item, ii) => <div className="editor-row ingredient-editor-row" key={item.id}><label>Ingredient<input required style={inputStyle} value={item.name} onChange={event => setRecipe(recipe => ({ ...recipe, ingredientGroups: recipe.ingredientGroups.map((value, i) => i === gi ? { ...value, items: value.items.map((entry, j) => j === ii ? { ...entry, name: event.target.value } : entry) } : value) }))} /></label><label>Display text<input required style={inputStyle} value={item.display} onChange={event => setRecipe(recipe => ({ ...recipe, ingredientGroups: recipe.ingredientGroups.map((value, i) => i === gi ? { ...value, items: value.items.map((entry, j) => j === ii ? { ...entry, display: event.target.value } : entry) } : value) }))} /></label><MeasurementFields value={item.measurement as Measure} onChange={measurement => setRecipe(recipe => ({ ...recipe, ingredientGroups: recipe.ingredientGroups.map((value, i) => i === gi ? { ...value, items: value.items.map((entry, j) => j === ii ? { ...entry, measurement } : entry) } : value) }))} /><button type="button" className="secondary" aria-label={`Remove ${item.name || 'ingredient'}`} onClick={() => setRecipe(recipe => ({ ...recipe, ingredientGroups: recipe.ingredientGroups.map((value, i) => i === gi ? { ...value, items: value.items.filter((_, j) => j !== ii) } : value) }))}>Remove</button></div>)}
-        <button type="button" className="secondary" onClick={() => setRecipe(recipe => ({ ...recipe, ingredientGroups: recipe.ingredientGroups.map((value, i) => i === gi ? { ...value, items: [...value.items, { id: crypto.randomUUID(), name: '', display: '', measurement: { quantity: { kind: 'unspecified' }, approximate: false }, optional: false }] } : value) }))}>Add ingredient</button>
+      {methods.length > 0 && <label>Ingredient scope<select style={inputStyle} value={ingredientScope} onChange={event => setIngredientScope(event.target.value)}><option value="shared">Shared ingredients</option>{methods.map(method => <option key={method.id} value={method.id}>{method.name} additions</option>)}</select></label>}
+      {groups.map((group, gi) => <section className="editable-group" key={`i-${ingredientScope}-${gi}`}><div className="editor-group-head"><label>Group name<input style={inputStyle} value={group.name || ''} onChange={event => setIngredientGroups(current => current.map((value, i) => i === gi ? { ...value, name: event.target.value || undefined } : value))} /></label><button type="button" className="secondary" disabled={gi === 0 || busy} aria-label={`Move ingredient group ${gi + 1} up`} onClick={() => setIngredientGroups(current => { const next = [...current]; [next[gi - 1], next[gi]] = [next[gi], next[gi - 1]]; return next; })}>↑</button></div>
+        {group.items.map((item, ii) => <div className="editor-row ingredient-editor-row" key={item.id}><label>Ingredient<input required style={inputStyle} value={item.name} onChange={event => setIngredientGroups(current => current.map((value, i) => i === gi ? { ...value, items: value.items.map((entry, j) => j === ii ? { ...entry, name: event.target.value } : entry) } : value))} /></label><label>Display text<input required style={inputStyle} value={item.display} onChange={event => setIngredientGroups(current => current.map((value, i) => i === gi ? { ...value, items: value.items.map((entry, j) => j === ii ? { ...entry, display: event.target.value } : entry) } : value))} /></label><MeasurementFields value={item.measurement as Measure} onChange={measurement => setIngredientGroups(current => current.map((value, i) => i === gi ? { ...value, items: value.items.map((entry, j) => j === ii ? { ...entry, measurement } : entry) } : value))} /><button type="button" className="secondary" aria-label={`Remove ${item.name || 'ingredient'}`} onClick={() => setIngredientGroups(current => current.map((value, i) => i === gi ? { ...value, items: value.items.filter((_, j) => j !== ii) } : value))}>Remove</button></div>)}
+        <button type="button" className="secondary" onClick={() => setIngredientGroups(current => current.map((value, i) => i === gi ? { ...value, items: [...value.items, { id: crypto.randomUUID(), name: '', display: '', measurement: { quantity: { kind: 'unspecified' }, approximate: false }, optional: false }] } : value))}>Add ingredient</button>
       </section>)}
-      <button type="button" className="secondary" onClick={() => setRecipe(recipe => ({ ...recipe, ingredientGroups: [...recipe.ingredientGroups, { name: '', items: [{ id: crypto.randomUUID(), name: '', display: '', measurement: { quantity: { kind: 'unspecified' }, approximate: false }, optional: false }] }] }))}>Add ingredient group</button>
+      <button type="button" className="secondary" onClick={() => setIngredientGroups(current => [...current, { name: '', items: [{ id: crypto.randomUUID(), name: '', display: '', measurement: { quantity: { kind: 'unspecified' }, approximate: false }, optional: false }] }])}>Add ingredient group</button>
     </fieldset>
-    <fieldset className="editor-card" disabled={!!duplicate || busy}><legend>Instructions</legend>{instructionGroups.map((group, gi) => <section className="editable-group" key={`s-${gi}`}><label>Group name<input style={inputStyle} value={group.name || ''} onChange={event => setRecipe(recipe => ({ ...recipe, instructionGroups: recipe.instructionGroups.map((value, i) => i === gi ? { ...value, name: event.target.value || undefined } : value) }))} /></label>
-      {group.steps.map((step, si) => <StepContentEditor key={`${editorEpoch}-${step.id}`} step={step as EditableStep} index={si} ingredientNames={ingredientNames} onPendingChange={pending => setPendingInstructionReviews(current => { const next = new Set(current); if (pending) next.add(step.id); else next.delete(step.id); return next; })} onApply={next => setRecipe(recipe => ({ ...recipe, instructionGroups: recipe.instructionGroups.map((value, i) => i === gi ? { ...value, steps: value.steps.map((entry, j) => j === si ? next : entry) } : value) }))} onMoveUp={() => setRecipe(recipe => ({ ...recipe, instructionGroups: recipe.instructionGroups.map((value, i) => { if (i !== gi) return value; const next = [...value.steps]; [next[si - 1], next[si]] = [next[si], next[si - 1]]; return { ...value, steps: next }; }) }))} onRemove={() => { setPendingInstructionReviews(current => { const next = new Set(current); next.delete(step.id); return next; }); setRecipe(recipe => ({ ...recipe, instructionGroups: recipe.instructionGroups.map((value, i) => i === gi ? { ...value, steps: value.steps.filter((_, j) => j !== si) } : value) })); }} />)}
-      <button type="button" className="secondary" onClick={() => setRecipe(recipe => ({ ...recipe, instructionGroups: recipe.instructionGroups.map((value, i) => i === gi ? { ...value, steps: [...value.steps, { id: crypto.randomUUID(), text: '' }] } : value) }))}>Add step</button>
-    </section>)}<button type="button" className="secondary" onClick={() => setRecipe(recipe => ({ ...recipe, instructionGroups: [...recipe.instructionGroups, { name: '', steps: [{ id: crypto.randomUUID(), text: '' }] }] }))}>Add instruction group</button></fieldset>
+    <fieldset className="editor-card" disabled={!!duplicate || busy}><legend>Instructions</legend>
+      {methods.length > 0 && <><label>Instruction scope<select style={inputStyle} value={instructionScope} onChange={event => { const value = event.target.value; setInstructionScope(value); if (!value.startsWith('shared-')) setEditorMethodId(value); }}><option value="">Choose instructions</option>{instructionScopes.map(scope => <option key={scope.id} value={scope.id}>{scope.label}</option>)}</select></label><p className="editor-hint">Shared sections remain in sequence. Edit one shared section or one named method at a time.</p><button type="button" className="secondary" onClick={addSharedSection}>Add shared section after current sequence</button></>}
+      {instructionGroups.map((group, gi) => <section className="editable-group" key={`s-${instructionScope || selectedMethod?.id || 'single'}-${gi}`}><label>Group name<input style={inputStyle} value={group.name || ''} onChange={event => setInstructionGroups(current => current.map((value, i) => i === gi ? { ...value, name: event.target.value || undefined } : value))} /></label>
+      {group.steps.map((step, si) => <StepContentEditor key={`${editorEpoch}-${step.id}`} step={step as EditableStep} index={si} ingredientNames={ingredientNames} onPendingChange={pending => setPendingInstructionReviews(current => { const next = new Set(current); if (pending) next.add(step.id); else next.delete(step.id); return next; })} onApply={next => setInstructionGroups(current => current.map((value, i) => i === gi ? { ...value, steps: value.steps.map((entry, j) => j === si ? next : entry) } : value))} onMoveUp={() => setInstructionGroups(current => current.map((value, i) => { if (i !== gi) return value; const next = [...value.steps]; [next[si - 1], next[si]] = [next[si], next[si - 1]]; return { ...value, steps: next }; }))} onRemove={() => { setPendingInstructionReviews(current => { const next = new Set(current); next.delete(step.id); return next; }); setInstructionGroups(current => current.map((value, i) => i === gi ? { ...value, steps: value.steps.filter((_, j) => j !== si) } : value)); }} />)}
+      <button type="button" className="secondary" onClick={() => setInstructionGroups(current => current.map((value, i) => i === gi ? { ...value, steps: [...value.steps, { id: crypto.randomUUID(), text: '' }] } : value))}>Add step</button>
+    </section>)}<button type="button" className="secondary" onClick={() => setInstructionGroups(current => [...current, { name: '', steps: [{ id: crypto.randomUUID(), text: '' }] }])}>Add instruction group</button></fieldset>
     <fieldset className="editor-card" disabled={!!duplicate || busy}><legend>Personal notes</legend><label>Notes, one per line<textarea style={inputStyle} rows={5} value={notesText} onChange={event => setNotesText(event.target.value)} /></label></fieldset>
     {pendingInstructionReviews.size > 0 && <p className="editor-error" role="status">Review or cancel changed instructions before saving.</p>}
     <div className="actions"><button type="submit" disabled={busy || !!duplicate || pendingInstructionReviews.size > 0}>{busy ? 'Saving…' : id ? 'Save changes' : 'Create recipe'}</button><button type="button" className="secondary" disabled={busy} onClick={leave}>Cancel</button></div>
