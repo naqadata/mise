@@ -20,3 +20,5 @@ dist/
 
 relay/validators.generated.cjs
 /apps/web/test-results/
+/apps/mobile/android/
+/apps/mobile/ios/

@@ -31,6 +31,9 @@ jobs:
       - name: Typecheck frontend
         run: just typecheck
 
+      - name: Typecheck Android app
+        run: just mobile-typecheck
+
       - name: Run API and contract tests
         run: just test
 
