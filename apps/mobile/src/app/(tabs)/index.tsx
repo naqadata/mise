@@ -1,43 +1,340 @@
-import Constants from 'expo-constants';
-import { useCallback, useEffect, useState } from 'react';
+import AsyncStorage from '@react-native-async-storage/async-storage';
+import { useFocusEffect, router } from 'expo-router';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, TextInput, View, type ScrollViewInstance } from 'react-native';
 import { AppState, Page } from '../../components/AppState';
+import { useFavorites } from '../../cookbook/FavoritesProvider';
+import { RecipeCard } from '../../cookbook/RecipeCard';
+import { checkCookbookHealth, searchRecipes, type Category, type RecipeRecord, type RecipeSearchResult } from '../../cookbook/cookbookApi';
+import { useSettings } from '../../settings/SettingsProvider';
 
-const API_ORIGIN = Constants.expoConfig?.extra?.miseApiOrigin as string | undefined;
-const REQUEST_TIMEOUT_MS = 8000;
-type ConnectionState = { kind: 'loading' } | { kind: 'connected'; description: string } | { kind: 'disconnected'; description: string };
+type LibrarySection = 'all' | 'favorites' | 'recent';
+type LibraryView = 'grid' | 'list';
+type SortOrder = 'relevance' | 'name' | 'added' | 'modified' | 'time';
+const LIBRARY_VIEW_KEY = 'mise.libraryView';
+const PAGE_SIZE = 30;
+
+function parseView(value: string | null): LibraryView { return value === 'list' ? 'list' : 'grid'; }
+
+function Chip({ label, selected, onPress }: { label: string; selected: boolean; onPress: () => void }) {
+  const { colors } = useSettings();
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityState={{ selected }}
+      onPress={onPress}
+      style={({ pressed }) => [styles.chip, { backgroundColor: selected ? colors.action : colors.surface, borderColor: selected ? colors.action : colors.divider, opacity: pressed ? 0.78 : 1 }]}
+    >
+      <Text style={{ color: selected ? colors.onAction : colors.ink, fontSize: 14, fontWeight: selected ? '700' : '500' }}>{label}</Text>
+    </Pressable>
+  );
+}
+
+function FilterChips({ label, items, selected, onSelect }: { label: string; items: Array<{ value: string; label: string }>; selected: string; onSelect: (value: string) => void }) {
+  const { colors } = useSettings();
+  return (
+    <View style={styles.filterGroup}>
+      <Text style={[styles.filterLabel, { color: colors.ink }]}>{label}</Text>
+      <View style={styles.chips}>{items.map((item) => <Chip key={item.value || 'all'} label={item.label} selected={selected === item.value} onPress={() => onSelect(item.value)} />)}</View>
+    </View>
+  );
+}
 
 export default function LibraryScreen() {
-  const [connection, setConnection] = useState<ConnectionState>({ kind: 'loading' });
-  const checkConnection = useCallback(async () => {
-    setConnection({ kind: 'loading' });
-    const controller = new AbortController();
-    const timeout = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
+  const { colors } = useSettings();
+  const favorites = useFavorites();
+  const [section, setSection] = useState<LibrarySection>('all');
+  const [query, setQuery] = useState('');
+  const [debouncedQuery, setDebouncedQuery] = useState('');
+  const [category, setCategory] = useState('');
+  const [tag, setTag] = useState('');
+  const [maxMinutes, setMaxMinutes] = useState('');
+  const [sort, setSort] = useState<SortOrder>('relevance');
+  const [favoritesOnly, setFavoritesOnly] = useState(false);
+  const [view, setView] = useState<LibraryView>('grid');
+  const [result, setResult] = useState<RecipeSearchResult | null>(null);
+  const [recipes, setRecipes] = useState<RecipeRecord[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [loadingMore, setLoadingMore] = useState(false);
+  const [error, setError] = useState('');
+  const [retryCount, setRetryCount] = useState(0);
+  const [connection, setConnection] = useState<'checking' | 'connected' | 'unavailable'>('checking');
+  const favoriteIdsKey = favorites.favoriteIds.join(',');
+  const searchGeneration = useRef(0);
+  const pageRequest = useRef<AbortController | null>(null);
+  const loadedCount = useRef(0);
+  const scrollOffset = useRef(0);
+  const scrollViewRef = useRef<ScrollViewInstance>(null);
+  const hasBlurred = useRef(false);
+  const consumedReturnRefresh = useRef(0);
+  const [returnRefresh, setReturnRefresh] = useState(0);
+
+  useEffect(() => {
+    let active = true;
+    AsyncStorage.getItem(LIBRARY_VIEW_KEY).then((stored) => {
+      if (active) setView(parseView(stored));
+    }).catch(() => {
+      if (active) setView('grid');
+    });
+    return () => { active = false; };
+  }, []);
+
+  useEffect(() => {
+    const timer = setTimeout(() => setDebouncedQuery(query.trim()), 250);
+    return () => clearTimeout(timer);
+  }, [query]);
+
+  const refreshConnection = useCallback(async () => {
+    setConnection('checking');
     try {
-      if (!API_ORIGIN) throw new Error('Cookbook origin is not configured. Rebuild the development app.');
-      const response = await fetch(`${API_ORIGIN}/api/health`, { signal: controller.signal });
-      if (!response.ok) throw new Error(`The cookbook service returned HTTP ${response.status}.`);
-      const body = await response.json();
-      setConnection({ kind: 'connected', description: `Connected to ${body.service ?? 'the cookbook API'}.` });
-    } catch (error) {
-      const description = error instanceof Error && error.name === 'AbortError'
-        ? 'The cookbook service did not respond within 8 seconds.'
-        : error instanceof Error && error.message.startsWith('The cookbook service returned HTTP ')
-          ? error.message
-          : 'Could not reach the cookbook service. Check the trusted LAN connection and try again.';
-      setConnection({ kind: 'disconnected', description });
-    } finally {
-      clearTimeout(timeout);
+      await checkCookbookHealth();
+      setConnection('connected');
+    } catch {
+      setConnection('unavailable');
     }
   }, []);
 
-  useEffect(() => { void checkConnection(); }, [checkConnection]);
+  useFocusEffect(useCallback(() => {
+    let active = true;
+    const controller = new AbortController();
+    setConnection('checking');
+    void checkCookbookHealth(controller.signal).then(() => {
+      if (active) setConnection('connected');
+    }).catch(() => {
+      if (active) setConnection('unavailable');
+    });
+    return () => { active = false; controller.abort(); };
+  }, []));
+
+  useFocusEffect(useCallback(() => {
+    if (hasBlurred.current) setReturnRefresh((value) => value + 1);
+    return () => { hasBlurred.current = true; };
+  }, []));
+
+  const favoriteIds = useMemo(() => favorites.favoriteIds, [favoriteIdsKey]);
+  useEffect(() => {
+    const generation = ++searchGeneration.current;
+    pageRequest.current?.abort();
+    pageRequest.current = null;
+    const controller = new AbortController();
+    const refreshAllLoadedPages = returnRefresh > consumedReturnRefresh.current;
+    if (refreshAllLoadedPages) consumedReturnRefresh.current = returnRefresh;
+    const pagesToRefresh = refreshAllLoadedPages ? Math.max(1, Math.ceil(loadedCount.current / PAGE_SIZE)) : 1;
+    if (section === 'favorites' && !favorites.ready) {
+      setLoading(true);
+      setLoadingMore(false);
+      setRecipes([]);
+      setResult(null);
+      return () => { controller.abort(); };
+    }
+    if (section === 'favorites' && favorites.loadError) {
+      setLoading(false);
+      setLoadingMore(false);
+      setRecipes([]);
+      setResult(null);
+      setError('');
+      return () => { controller.abort(); };
+    }
+    let active = true;
+    const inFavorites = section === 'favorites';
+    setLoading(true);
+    setLoadingMore(false);
+    setError('');
+    if (!refreshAllLoadedPages) {
+      loadedCount.current = 0;
+      setRecipes([]);
+      setResult(null);
+    }
+    void (async () => {
+      try {
+        const items: RecipeRecord[] = [];
+        let firstResult: RecipeSearchResult | null = null;
+        for (let page = 0; page < pagesToRefresh; page += 1) {
+          if (page > 0 && firstResult && items.length >= firstResult.total) break;
+          const response = await searchRecipes({
+            query: debouncedQuery,
+            category: category || null,
+            tag: tag || null,
+            max_total_seconds: maxMinutes ? Number(maxMinutes) * 60 : null,
+            sort: section === 'recent' ? 'added' : sort,
+            favorites_only: inFavorites || (section === 'all' && favoritesOnly),
+            favorite_ids: inFavorites || (section === 'all' && favoritesOnly) ? favoriteIds : [],
+            limit: PAGE_SIZE,
+            offset: page * PAGE_SIZE,
+          }, controller.signal);
+          if (!active || generation !== searchGeneration.current) return;
+          if (!firstResult) firstResult = response;
+          items.push(...response.items);
+          if (!response.items.length) break;
+        }
+        if (!active || generation !== searchGeneration.current || !firstResult) return;
+        loadedCount.current = items.length;
+        setRecipes(items);
+        setResult({ ...firstResult, items });
+        setError('');
+        if (refreshAllLoadedPages) requestAnimationFrame(() => scrollViewRef.current?.scrollTo({ y: scrollOffset.current, animated: false }));
+      } catch (reason: unknown) {
+        if (active && generation === searchGeneration.current && !(reason instanceof Error && reason.name === 'AbortError')) {
+          setError(reason instanceof Error ? reason.message : 'Your recipes could not be loaded.');
+        }
+      } finally {
+        if (active && generation === searchGeneration.current) setLoading(false);
+      }
+    })();
+    return () => {
+      active = false;
+      controller.abort();
+      pageRequest.current?.abort();
+      if (generation === searchGeneration.current) searchGeneration.current += 1;
+    };
+  }, [category, debouncedQuery, favoriteIds, favorites.loadError, favorites.ready, favoritesOnly, maxMinutes, retryCount, returnRefresh, section, sort, tag]);
+
+  const changeView = useCallback((next: LibraryView) => {
+    setView(next);
+    void AsyncStorage.setItem(LIBRARY_VIEW_KEY, next).catch(() => undefined);
+  }, []);
+
+  const loadMore = useCallback(async () => {
+    if (!result || loading || loadingMore || query.trim() !== debouncedQuery || recipes.length >= result.total) return;
+    const generation = searchGeneration.current;
+    pageRequest.current?.abort();
+    const controller = new AbortController();
+    pageRequest.current = controller;
+    setLoadingMore(true);
+    try {
+      const response = await searchRecipes({
+        query: debouncedQuery,
+        category: category || null,
+        tag: tag || null,
+        max_total_seconds: maxMinutes ? Number(maxMinutes) * 60 : null,
+        sort: section === 'recent' ? 'added' : sort,
+        favorites_only: section === 'favorites' || (section === 'all' && favoritesOnly),
+        favorite_ids: section === 'favorites' || (section === 'all' && favoritesOnly) ? favoriteIds : [],
+        limit: PAGE_SIZE,
+        offset: recipes.length,
+      }, controller.signal);
+      if (generation !== searchGeneration.current || pageRequest.current !== controller) return;
+      loadedCount.current = recipes.length + response.items.length;
+      setRecipes((current) => [...current, ...response.items]);
+      setResult((current) => current ? { ...current, ...response, items: current.items } : response);
+    } catch (reason) {
+      if (generation === searchGeneration.current && pageRequest.current === controller && !(reason instanceof Error && reason.name === 'AbortError')) {
+        setError(reason instanceof Error ? reason.message : 'More recipes could not be loaded. Try again.');
+      }
+    } finally {
+      if (generation === searchGeneration.current && pageRequest.current === controller) {
+        pageRequest.current = null;
+        setLoadingMore(false);
+      }
+    }
+  }, [category, debouncedQuery, favoriteIds, favoritesOnly, loading, loadingMore, maxMinutes, query, recipes.length, result, section, sort, tag]);
+
+  const sortOptions: Array<{ value: SortOrder; label: string }> = [
+    { value: 'relevance', label: 'Best match' }, { value: 'name', label: 'Name' },
+    { value: 'added', label: 'Recently added' }, { value: 'modified', label: 'Recently updated' }, { value: 'time', label: 'Shortest time' },
+  ];
+  const categoryOptions: Category[] = result?.categories ?? [];
+  const tagOptions: Category[] = result?.tags ?? [];
+  const noResultsTitle = section === 'favorites' ? 'No favorites yet' : query || category || tag || maxMinutes ? 'No recipes match' : 'No recipes yet';
+  const noResultsDescription = section === 'favorites'
+    ? 'Mark a recipe as a favorite to find it here.'
+    : query || category || tag || maxMinutes
+      ? 'Try clearing a search or filter to see more recipes.'
+      : 'Recipes saved in your private cookbook will appear here.';
 
   return (
-    <Page title="Cookbook" description="Your recipes, ready for the kitchen.">
-      {connection.kind === 'loading' && <AppState kind="loading" title="Checking the cookbook service" description="Looking for the trusted home network." />}
-      {connection.kind === 'connected' && <AppState kind="ready" title="Cookbook service available" description={connection.description} />}
-      {connection.kind === 'disconnected' && <AppState kind="disconnected" title="Cookbook service unavailable" description={connection.description} actionLabel="Try again" onAction={() => void checkConnection()} />}
-      <AppState kind="empty" title="The recipe library is next" description="Browse, search and recipe details will arrive in MISE-66. No sample recipes are shown here." />
+    <Page title="Cookbook" description="Your recipes, ready for the kitchen." scrollViewRef={scrollViewRef} onScroll={(event) => { scrollOffset.current = event.nativeEvent.contentOffset.y; }}>
+      {connection === 'checking' && <View style={styles.connection}><ActivityIndicator size="small" color={colors.action} /><Text style={{ color: colors.muted }}>Checking cookbook service…</Text></View>}
+      {connection === 'connected' && <Text accessibilityRole="summary" style={[styles.connectionText, { color: colors.muted }]}>Connected to your cookbook service</Text>}
+      {connection === 'unavailable' && <AppState kind="disconnected" title="Cookbook service unavailable" description="Check the trusted LAN connection. Your recipes will appear when the service is reachable." actionLabel="Retry connection" onAction={() => { void refreshConnection(); }} />}
+
+      <View accessibilityRole="tablist" accessibilityLabel="Recipe collections" style={styles.sections}>
+        {([
+          ['all', 'All recipes'], ['favorites', 'Favorites'], ['recent', 'Recently added'],
+        ] as Array<[LibrarySection, string]>).map(([value, label]) => (
+          <Pressable key={value} accessibilityRole="tab" accessibilityState={{ selected: section === value }} onPress={() => setSection(value)} style={[styles.sectionButton, { borderBottomColor: section === value ? colors.action : colors.divider }]}>
+            <Text style={{ color: section === value ? colors.action : colors.muted, fontWeight: section === value ? '700' : '500' }}>{label}</Text>
+          </Pressable>
+        ))}
+      </View>
+
+      <View style={[styles.searchBox, { backgroundColor: colors.surface, borderColor: colors.divider }]}>
+        <Text style={[styles.filterLabel, { color: colors.ink }]}>Search your recipes</Text>
+        <TextInput
+          accessibilityLabel="Search your recipes"
+          placeholder="Search recipes…"
+          placeholderTextColor={colors.muted}
+          value={query}
+          onChangeText={setQuery}
+          returnKeyType="search"
+          style={[styles.searchInput, { color: colors.ink, borderColor: colors.divider, backgroundColor: colors.page }]}
+        />
+      </View>
+
+      <FilterChips label="Category" selected={category} onSelect={setCategory} items={[{ value: '', label: 'All categories' }, ...categoryOptions.map((item) => ({ value: item.identity, label: `${item.label} (${item.count})` }))]} />
+      {tagOptions.length > 0 && <FilterChips label="Tag" selected={tag} onSelect={setTag} items={[{ value: '', label: 'All tags' }, ...tagOptions.map((item) => ({ value: item.identity, label: `${item.label} (${item.count})` }))]} />}
+      <FilterChips label="Total time" selected={maxMinutes} onSelect={setMaxMinutes} items={[{ value: '', label: 'Any time' }, { value: '30', label: '≤ 30 min' }, { value: '60', label: '≤ 60 min' }, { value: '120', label: '≤ 2 hr' }]} />
+      {section !== 'recent' && <FilterChips label="Sort by" selected={sort} onSelect={(value) => setSort(value as SortOrder)} items={sortOptions} />}
+      {section === 'all' && <Pressable accessibilityRole="checkbox" accessibilityState={{ checked: favoritesOnly }} onPress={() => setFavoritesOnly((value) => !value)} style={styles.favoriteFilter}>
+        <Text style={{ color: colors.action, fontSize: 14, fontWeight: '600' }}>{favoritesOnly ? '☑' : '□'} Favorites only</Text>
+      </Pressable>}
+
+      {(favorites.loadError || favorites.saveError) && <AppState
+        kind="error"
+        title={favorites.loadError ? 'Favorite choices could not be read' : 'Favorite choice could not be saved'}
+        description={favorites.loadError ? 'Favorite changes are paused to protect saved choices. Retry loading before making changes.' : 'Your selection is still active for this session. Retry saving to keep it after restart.'}
+        actionLabel={favorites.loadError ? 'Retry loading favorites' : 'Retry saving favorites'}
+        onAction={favorites.loadError ? favorites.retryLoad : favorites.retrySave}
+      />}
+
+      <View style={styles.resultsHeading}>
+        <Text style={[styles.resultCount, { color: colors.muted }]}>{result ? `${result.total} ${result.total === 1 ? 'recipe' : 'recipes'}` : ''}</Text>
+        <View style={styles.viewChoices}>
+          <Chip label="Grid" selected={view === 'grid'} onPress={() => changeView('grid')} />
+          <Chip label="List" selected={view === 'list'} onPress={() => changeView('list')} />
+        </View>
+      </View>
+
+      {loading && recipes.length === 0 && <AppState kind="loading" title="Loading recipes" description="Searching your private cookbook." />}
+      {error && recipes.length === 0 && <AppState kind="error" title="Recipes could not be loaded" description={error} actionLabel="Try again" onAction={() => setRetryCount((count) => count + 1)} />}
+      {!loading && !error && !(section === 'favorites' && favorites.loadError) && recipes.length === 0 && <AppState kind="empty" title={noResultsTitle} description={noResultsDescription} />}
+      {loading && recipes.length > 0 && <View style={styles.connection}><ActivityIndicator size="small" color={colors.action} /><Text style={{ color: colors.muted }}>Updating recipes…</Text></View>}
+      {recipes.length > 0 && <View style={[styles.recipeGrid, view === 'list' && styles.recipeList]}>
+        {recipes.map((record) => <RecipeCard
+          key={record.id}
+          record={record}
+          view={view}
+          favorite={favorites.isFavorite(record.id)}
+          favoriteWritable={favorites.canWrite}
+          onOpen={() => router.push({ pathname: '/recipe/[id]', params: { id: record.id } })}
+          onToggleFavorite={() => favorites.toggleFavorite(record.id)}
+        />)}
+      </View>}
+      {error && recipes.length > 0 && <AppState kind="error" title="More recipes could not be loaded" description={error} actionLabel="Try again" onAction={() => setRetryCount((count) => count + 1)} />}
+      {result && recipes.length < result.total && <Pressable accessibilityRole="button" onPress={() => void loadMore()} disabled={loading || loadingMore || query.trim() !== debouncedQuery} style={[styles.loadMore, { backgroundColor: colors.action, opacity: loading || loadingMore || query.trim() !== debouncedQuery ? 0.7 : 1 }]}>
+        {loadingMore && <ActivityIndicator color={colors.onAction} />}
+        <Text style={{ color: colors.onAction, fontWeight: '700' }}>{loadingMore ? 'Loading…' : 'Load more recipes'}</Text>
+      </Pressable>}
     </Page>
   );
 }
+
+const styles = StyleSheet.create({
+  connection: { minHeight: 36, flexDirection: 'row', alignItems: 'center', gap: 10 },
+  connectionText: { fontSize: 13 },
+  sections: { flexDirection: 'row', flexWrap: 'wrap', borderBottomWidth: 1, borderBottomColor: '#d5d5cd' },
+  sectionButton: { minHeight: 46, justifyContent: 'center', paddingHorizontal: 10, borderBottomWidth: 3 },
+  searchBox: { borderWidth: 1, borderRadius: 12, padding: 12, gap: 8 },
+  searchInput: { minHeight: 46, borderWidth: 1, borderRadius: 9, paddingHorizontal: 12, fontSize: 16 },
+  filterGroup: { gap: 8 },
+  filterLabel: { fontSize: 14, fontWeight: '700' },
+  chips: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
+  chip: { minHeight: 40, borderWidth: 1, borderRadius: 20, justifyContent: 'center', paddingHorizontal: 12 },
+  favoriteFilter: { minHeight: 42, alignSelf: 'flex-start', justifyContent: 'center' },
+  resultsHeading: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: 8 },
+  resultCount: { fontSize: 14 },
+  viewChoices: { flexDirection: 'row', gap: 8 },
+  recipeGrid: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'stretch', gap: 12 },
+  recipeList: { flexDirection: 'column' },
+  loadMore: { minHeight: 48, borderRadius: 10, alignSelf: 'center', flexDirection: 'row', alignItems: 'center', gap: 10, paddingHorizontal: 18 },
+});

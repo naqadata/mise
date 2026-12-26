@@ -2,6 +2,7 @@ import { Stack } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { AppState } from '../components/AppState';
+import { FavoritesProvider } from '../cookbook/FavoritesProvider';
 import { SettingsProvider, useSettings } from '../settings/SettingsProvider';
 
 function ApplicationNavigation() {
@@ -34,7 +35,9 @@ export default function RootLayout() {
   return (
     <SafeAreaProvider>
       <SettingsProvider>
-        <ApplicationNavigation />
+        <FavoritesProvider>
+          <ApplicationNavigation />
+        </FavoritesProvider>
       </SettingsProvider>
     </SafeAreaProvider>
   );

@@ -1,4 +1,4 @@
-import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, View, type NativeScrollEvent, type NativeSyntheticEvent, type ScrollViewInstance } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useSettings } from '../settings/SettingsProvider';
 
@@ -42,13 +42,23 @@ export function AppState({
   );
 }
 
-export function Page({ title, description, children }: { title: string; description: string; children: React.ReactNode }) {
+export function Page({ title, description, children, scrollViewRef, onScroll, onScrollEndDrag, onMomentumScrollEnd, stickyHeader }: {
+  title: string;
+  description: string;
+  children: React.ReactNode;
+  scrollViewRef?: React.RefObject<ScrollViewInstance | null>;
+  onScroll?: (event: NativeSyntheticEvent<NativeScrollEvent>) => void;
+  onScrollEndDrag?: (event: NativeSyntheticEvent<NativeScrollEvent>) => void;
+  onMomentumScrollEnd?: (event: NativeSyntheticEvent<NativeScrollEvent>) => void;
+  stickyHeader?: React.ReactNode;
+}) {
   const { colors } = useSettings();
   return (
     <SafeAreaView edges={['top']} style={[styles.page, { backgroundColor: colors.page }]}>
-      <ScrollView contentContainerStyle={styles.content}>
+      <ScrollView ref={scrollViewRef} onScroll={onScroll} onScrollEndDrag={onScrollEndDrag} onMomentumScrollEnd={onMomentumScrollEnd} scrollEventThrottle={onScroll ? 16 : undefined} stickyHeaderIndices={stickyHeader ? [2] : undefined} testID={scrollViewRef ? 'page-scroll-view' : undefined} contentContainerStyle={styles.content}>
         <Text accessibilityRole="header" style={[styles.pageTitle, { color: colors.ink }]}>{title}</Text>
         <Text style={[styles.pageDescription, { color: colors.muted }]}>{description}</Text>
+        {stickyHeader && <View style={{ backgroundColor: colors.page }}>{stickyHeader}</View>}
         {children}
       </ScrollView>
     </SafeAreaView>
