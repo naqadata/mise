@@ -1,0 +1,337 @@
+{
+  "schemaVersion": 3,
+  "provenance": {
+    "source": "manual"
+  },
+  "recipe": {
+    "title": "Fixture: spiced tomato dip",
+    "yield": {
+      "display": "2 portions",
+      "measurement": {
+        "quantity": {
+          "kind": "exact",
+          "value": {
+            "n": 2,
+            "d": 1
+          }
+        },
+        "unit": "portion",
+        "approximate": false
+      }
+    },
+    "equipment": [
+      "small saucepan"
+    ],
+    "ingredientGroups": [
+      {
+        "name": "Base",
+        "items": [
+          {
+            "id": "tomato",
+            "name": "tomatoes",
+            "display": "1 × 14.5 oz can tomatoes",
+            "measurement": {
+              "quantity": {
+                "kind": "exact",
+                "value": {
+                  "n": 1,
+                  "d": 1
+                }
+              },
+              "unit": "can",
+              "approximate": false
+            },
+            "optional": false,
+            "packageSize": {
+              "display": "14.5 oz",
+              "measurement": {
+                "quantity": {
+                  "kind": "exact",
+                  "value": {
+                    "n": 29,
+                    "d": 2
+                  }
+                },
+                "unit": "oz_mass",
+                "approximate": false
+              }
+            }
+          },
+          {
+            "id": "flour",
+            "name": "flour",
+            "display": "60–80 g flour",
+            "measurement": {
+              "quantity": {
+                "kind": "range",
+                "min": {
+                  "n": 60,
+                  "d": 1
+                },
+                "max": {
+                  "n": 80,
+                  "d": 1
+                }
+              },
+              "unit": "g",
+              "approximate": true
+            },
+            "optional": false,
+            "originalDisplay": "½ US cup flour",
+            "conversionNote": "Approximate, approved for this fixture"
+          },
+          {
+            "id": "salt",
+            "name": "salt",
+            "display": "Salt to taste",
+            "measurement": {
+              "quantity": {
+                "kind": "qualitative",
+                "text": "to taste"
+              },
+              "approximate": false
+            },
+            "optional": false
+          },
+          {
+            "id": "oil",
+            "name": "oil",
+            "display": "1 tbsp oil (optional)",
+            "measurement": {
+              "quantity": {
+                "kind": "exact",
+                "value": {
+                  "n": 1,
+                  "d": 1
+                }
+              },
+              "unit": "tbsp_us",
+              "approximate": false
+            },
+            "optional": true,
+            "substitutions": [
+              {
+                "name": "butter",
+                "display": "1 tbsp butter",
+                "measurement": {
+                  "quantity": {
+                    "kind": "exact",
+                    "value": {
+                      "n": 1,
+                      "d": 1
+                    }
+                  },
+                  "unit": "tbsp_us",
+                  "approximate": false
+                }
+              }
+            ]
+          }
+        ]
+      }
+    ],
+    "notes": [
+      {
+        "kind": "variation",
+        "text": "Oil is optional."
+      }
+    ],
+    "defaultMethodId": "oven",
+    "instructionSequence": [
+      {
+        "kind": "shared",
+        "groups": [
+          {
+            "name": "Shared preparation",
+            "steps": [
+              {
+                "id": "prep",
+                "text": "Prepare the shared base.",
+                "ingredientIds": [
+                  "tomato",
+                  "flour",
+                  "salt"
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "kind": "method",
+        "methods": [
+          {
+            "id": "oven",
+            "name": "Convection oven",
+            "ingredientGroups": [],
+            "instructionGroups": [
+              {
+                "name": "Convection oven",
+                "steps": [
+                  {
+                    "id": "cook-oven",
+                    "text": "Roast in the convection oven until done.",
+                    "ingredientIds": [
+                      "tomato"
+                    ],
+                    "temperatures": [
+                      {
+                        "display": "375°F",
+                        "scale": "F",
+                        "kind": "oven",
+                        "min": 375
+                      }
+                    ],
+                    "timerSuggestions": [
+                      {
+                        "id": "timer-oven",
+                        "label": "Convection oven",
+                        "seconds": 900
+                      }
+                    ]
+                  }
+                ]
+              }
+            ],
+            "equipment": [
+              "convection oven"
+            ],
+            "times": {
+              "cook": {
+                "display": "15 minutes",
+                "minSeconds": 900,
+                "maxSeconds": 900
+              }
+            }
+          },
+          {
+            "id": "grill",
+            "name": "Indirect gas grill",
+            "ingredientGroups": [],
+            "instructionGroups": [
+              {
+                "name": "Indirect gas grill",
+                "steps": [
+                  {
+                    "id": "cook-grill",
+                    "text": "Cook over indirect heat until done.",
+                    "ingredientIds": [
+                      "tomato"
+                    ],
+                    "temperatures": [
+                      {
+                        "display": "medium indirect heat",
+                        "scale": "F",
+                        "kind": "grill",
+                        "min": 300
+                      }
+                    ],
+                    "timerSuggestions": [
+                      {
+                        "id": "timer-grill",
+                        "label": "Indirect gas grill",
+                        "seconds": 900
+                      }
+                    ]
+                  }
+                ]
+              }
+            ],
+            "equipment": [
+              "gas grill"
+            ],
+            "times": {
+              "cook": {
+                "display": "15 minutes",
+                "minSeconds": 900,
+                "maxSeconds": 900
+              }
+            }
+          },
+          {
+            "id": "smoked",
+            "name": "Pecan-smoked gas grill",
+            "ingredientGroups": [
+              {
+                "name": "Method additions",
+                "items": [
+                  {
+                    "id": "pecan-chips",
+                    "name": "pecan chips",
+                    "display": "1 handful pecan chips",
+                    "measurement": {
+                      "quantity": {
+                        "kind": "qualitative",
+                        "text": "1 handful"
+                      },
+                      "approximate": false
+                    },
+                    "optional": false
+                  }
+                ]
+              }
+            ],
+            "instructionGroups": [
+              {
+                "name": "Pecan-smoked gas grill",
+                "steps": [
+                  {
+                    "id": "cook-smoked",
+                    "text": "Smoke over pecan chips, then cook until done.",
+                    "ingredientIds": [
+                      "tomato",
+                      "pecan-chips"
+                    ],
+                    "temperatures": [
+                      {
+                        "display": "225°F",
+                        "scale": "F",
+                        "kind": "grill",
+                        "min": 225
+                      }
+                    ],
+                    "timerSuggestions": [
+                      {
+                        "id": "timer-smoked",
+                        "label": "Pecan-smoked gas grill",
+                        "seconds": 900
+                      }
+                    ]
+                  }
+                ]
+              }
+            ],
+            "equipment": [
+              "gas grill",
+              "smoker box"
+            ],
+            "times": {
+              "cook": {
+                "display": "15 minutes",
+                "minSeconds": 900,
+                "maxSeconds": 900
+              }
+            }
+          }
+        ]
+      },
+      {
+        "kind": "shared",
+        "groups": [
+          {
+            "name": "Shared finishing",
+            "steps": [
+              {
+                "id": "rest",
+                "text": "Check doneness and rest before serving.",
+                "ingredientIds": [
+                  "tomato"
+                ]
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  }
+}

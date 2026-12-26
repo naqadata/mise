@@ -102,7 +102,7 @@ async function mcp(req, env) {
         const row = await env.DB.prepare('SELECT digest,created,terminal_at,outcome FROM submissions WHERE id = ? AND (terminal_at IS NULL OR terminal_at > ?)').bind(args.id.toLowerCase(),now()-RETENTION).first();
         value = row ? {state:row.terminal_at === null ? 'queued' : row.outcome, digest:row.digest, stale:row.terminal_at === null && row.created <= now()-STALE} : {error:'not found'};
       }
-      else if (name === 'schema' && args && Object.keys(args).length === 0) value = {schemaVersion:2, supportedVersions:[1,2], envelope:submissionSchema, maxBytes:MAX_JSON_BYTES};
+      else if (name === 'schema' && args && Object.keys(args).length === 0) value = {schemaVersion:3, supportedVersions:[1,2,3], envelope:submissionSchema, maxBytes:MAX_JSON_BYTES};
       else value = {error:'invalid operation'};
     } catch { value = {error:'unavailable'}; }
     result = {content:[{type:'text',text:JSON.stringify(value)}],isError:Boolean(value.error)};

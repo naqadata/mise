@@ -15,17 +15,22 @@ type CookModeRecipe = {
   tags?: string[];
   yield?: { display: string };
   times?: Record<string, { display: string }>;
+  methodTimes?: Record<string, { display: string }>;
   equipment?: string[];
   notes?: { kind: string; text: string }[];
   ingredientGroups: { name?: string; items: Ingredient[] }[];
   instructionGroups: { name?: string; steps: CookStep[] }[];
+  selectedMethod?: { id: string; name: string };
 };
 
-export function CookMode({ recipeId, recipe, session, storageAvailable, formatIngredient, formatInline, quantityNoticeVisible, onSessionChange, onStartOver, onExit }: {
+export function CookMode({ recipeId, recipe, session, storageAvailable, methodOptions = [], selectedMethodId = '', onMethodChange, formatIngredient, formatInline, quantityNoticeVisible, onSessionChange, onStartOver, onExit }: {
   recipeId: string;
   recipe: CookModeRecipe;
   session: CookSession;
   storageAvailable: boolean;
+  methodOptions?: { id: string; name: string }[];
+  selectedMethodId?: string;
+  onMethodChange?: (methodId: string) => void;
   formatIngredient: (item: Ingredient) => string;
   formatInline: (reference: Extract<CookStepContent, { kind: 'ingredient_quantity' }>) => string;
   quantityNoticeVisible: boolean;
@@ -43,6 +48,8 @@ export function CookMode({ recipeId, recipe, session, storageAvailable, formatIn
   const stepNodes = useRef(new Map<string, HTMLButtonElement>());
   const ingredientsDialog = useRef<HTMLDialogElement>(null);
   const startOverDialog = useRef<HTMLDialogElement>(null);
+  const methodChangeDialog = useRef<HTMLDialogElement>(null);
+  const [pendingMethodId, setPendingMethodId] = useState('');
   const activeIndex = Math.max(0, steps.findIndex(step => step.id === activeStepId));
 
   useEffect(() => {
@@ -111,7 +118,9 @@ export function CookMode({ recipeId, recipe, session, storageAvailable, formatIn
           {session.targetServings && <span><b>Target servings</b> {session.targetServings}</span>}
           {recipe.yield?.display && <span><b>{session.targetServings ? 'Original yield' : 'Yield'}</b> {recipe.yield.display}</span>}
           {recipe.times && Object.entries(recipe.times).filter(([, value]) => value?.display).map(([name, value]) => <span key={name}><b>{name}</b> {value.display}</span>)}
+          {recipe.methodTimes && Object.entries(recipe.methodTimes).filter(([, value]) => value?.display).map(([name,value])=><span key={`method-${name}`}><b>{recipe.selectedMethod?.name} {name}</b> {value.display}</span>)}
         </div>}
+        {methodOptions.length > 1 && <label className="method-selector">Cooking method<select aria-label="Cooking method" value={selectedMethodId} onChange={event => { setPendingMethodId(event.target.value); methodChangeDialog.current?.showModal(); }}><option value={selectedMethodId}>{recipe.selectedMethod?.name || methodOptions.find(method => method.id === selectedMethodId)?.name}</option>{methodOptions.filter(method => method.id !== selectedMethodId).map(method => <option key={method.id} value={method.id}>{method.name}</option>)}</select></label>}
         {recipe.description && <p className="cook-mode-description">{recipe.description}</p>}
         {recipe.tags?.length ? <ul className="recipe-tags cook-mode-tags" aria-label="Recipe tags">{recipe.tags.map(tag => <li key={tag}>{tag}</li>)}</ul> : null}
       </div>
@@ -195,6 +204,11 @@ export function CookMode({ recipeId, recipe, session, storageAvailable, formatIn
         <button type="button" className="secondary" autoFocus onClick={() => startOverDialog.current?.close()}>Cancel</button>
         <button type="button" onClick={() => { onStartOver(); startOverDialog.current?.close(); }}>Start over</button>
       </div>
+    </dialog>
+    <dialog className="lifecycle-dialog" ref={methodChangeDialog} aria-labelledby="cook-method-change-title">
+      <h2 id="cook-method-change-title">Switch cooking method?</h2>
+      <p>Your progress for this method will be preserved. The other method resumes where you left it, or starts at its first step. Running timers will continue unchanged.</p>
+      <div className="actions"><button type="button" className="secondary" autoFocus onClick={() => { setPendingMethodId(''); methodChangeDialog.current?.close(); }}>Keep current method</button><button type="button" onClick={() => { if (pendingMethodId) onMethodChange?.(pendingMethodId); setPendingMethodId(''); methodChangeDialog.current?.close(); }}>Switch method</button></div>
     </dialog>
   </section>;
 }

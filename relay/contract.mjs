@@ -6,6 +6,7 @@ export const MAX_JSON_BYTES = 100 * 1024;
 export const MAX_JSON_DEPTH = 32;
 const validateSchema = validators.recipe;
 const validateSchemaV2 = validators.recipeV2;
+const validateSchemaV3 = validators.recipeV3;
 const validateEnvelopeSchema = validators.envelope;
 
 export class ContractError extends Error {}
@@ -135,10 +136,11 @@ export function validateRecipe(payload) {
   let encodedSize;
   try { encodedSize = Buffer.byteLength(canonicalize(payload), 'utf8'); } catch { throw new ContractError('payload is not valid interoperable JSON'); }
   if (encodedSize > MAX_JSON_BYTES) throw new ContractError('JSON exceeds 100 KiB');
-  const validator = payload?.schemaVersion === 2 ? validateSchemaV2 : validateSchema;
+  const validator = payload?.schemaVersion === 3 ? validateSchemaV3 : payload?.schemaVersion === 2 ? validateSchemaV2 : validateSchema;
   schemaOrThrow(validator, payload, 'schema');
-  const ingredients = payload.recipe.ingredientGroups.flatMap((group) => group.items);
-  const steps = payload.recipe.instructionGroups.flatMap((group) => group.steps);
+  const ingredients = allIngredientGroups(payload).flatMap((group) => group.items);
+  const scopes = scopedSteps(payload);
+  const steps = scopes.flatMap((scope) => scope.steps);
   if (ingredients.length > 500) throw new ContractError('recipe exceeds 500 aggregate ingredients');
   if (steps.length > 500) throw new ContractError('recipe exceeds 500 aggregate steps');
   const ingredientIds = ingredients.map((item) => item.id); const stepIds = steps.map((step) => step.id);
@@ -152,19 +154,17 @@ export function validateRecipe(payload) {
     if (packageQ && !['exact', 'range'].includes(packageQ.kind)) throw new ContractError(`package size must be numeric: ${item.id}`);
     if (packageQ?.kind === 'range' && cmp(packageQ.min, packageQ.max) > 0) throw new ContractError(`package size range is inverted: ${item.id}`);
   }
-  for (const step of steps) {
+  const referenceIds = new Set(), timerIds = new Set();
+  for (const scope of scopes) for (const step of scope.steps) {
     const refs = step.ingredientIds ?? [];
-    if (new Set(refs).size !== refs.length || refs.some((id) => !ingredientIds.includes(id))) throw new ContractError(`step ingredient references must be unique and resolve: ${step.id}`);
+    if (new Set(refs).size !== refs.length || refs.some((id) => !scope.ingredientIds.includes(id))) throw new ContractError(`step ingredient references must be unique and resolve: ${step.id}`);
     if (step.duration?.maxSeconds !== undefined && step.duration.minSeconds > step.duration.maxSeconds) throw new ContractError(`duration range is inverted: ${step.id}`);
     for (const temp of step.temperatures ?? []) if (temp.max !== undefined && temp.min > temp.max) throw new ContractError(`temperature range is inverted: ${step.id}`);
-  }
-  if (payload.schemaVersion === 2) {
-    const referenceIds = new Set(), timerIds = new Set();
-    for (const step of steps) {
+    if ([2,3].includes(payload.schemaVersion)) {
       if (step.content) {
         if (step.content.map((part) => part.kind === 'text' ? part.text : part.original).join('') !== step.text) throw new ContractError(`step content must reproduce original text: ${step.id}`);
         for (const part of step.content) if (part.kind === 'ingredient_quantity') {
-          if (referenceIds.has(part.id) || !ingredientIds.includes(part.ingredientId)) throw new ContractError(`ingredient quantity reference must be unique and resolve: ${step.id}`);
+          if (referenceIds.has(part.id) || !scope.ingredientIds.includes(part.ingredientId)) throw new ContractError(`ingredient quantity reference must be unique and resolve: ${step.id}`);
           referenceIds.add(part.id);
           if (part.quantity.kind === 'fraction') {
             if (cmp(part.quantity.value, {n:1,d:1}) > 0) throw new ContractError(`ingredient quantity fraction must not exceed one: ${part.id}`);
@@ -179,6 +179,12 @@ export function validateRecipe(payload) {
       }
     }
   }
+  if (payload.schemaVersion === 3 && payload.recipe.instructionSequence) {
+    const methodBlocks = payload.recipe.instructionSequence.filter((block) => block.kind === 'method');
+    if (methodBlocks.length !== 1) throw new ContractError('v3 recipes require exactly one method selection block');
+    const methods = methodBlocks[0].methods, methodIds = methods.map((method) => method.id);
+    if (new Set(methodIds).size !== methodIds.length || !methodIds.includes(payload.recipe.defaultMethodId)) throw new ContractError('method IDs must be unique and defaultMethodId must name a method');
+  }
   if (payload.provenance.sourceUrl !== undefined) safeUrl(payload.provenance.sourceUrl, 'source URL');
   for (const photo of payload.recipe.photos ?? []) {
     if (photo.kind === 'external_url') safeUrl(photo.reference, 'photo URL');
@@ -189,8 +195,8 @@ export function validateRecipe(payload) {
 
 export function resolveQuantityReference(payload, reference) {
   validateRecipe(payload);
-  if (payload.schemaVersion !== 2 || reference?.kind !== 'ingredient_quantity') throw new ContractError('quantity reference requires a v2 recipe reference');
-  const ingredient = payload.recipe.ingredientGroups.flatMap((group) => group.items).find((item) => item.id === reference.ingredientId);
+  if (![2,3].includes(payload.schemaVersion) || reference?.kind !== 'ingredient_quantity') throw new ContractError('quantity reference requires a v2 or v3 recipe reference');
+  const ingredient = allIngredientGroups(payload).flatMap((group) => group.items).find((item) => item.id === reference.ingredientId);
   if (!ingredient) throw new ContractError('quantity reference ingredient does not exist');
   const measurement = structuredClone(ingredient.measurement);
   if (reference.quantity.kind === 'fraction') {
@@ -206,6 +212,39 @@ export function resolveQuantityReference(payload, reference) {
     } else throw new ContractError('partial reference requires an exact or range quantity');
   }
   return measurement;
+}
+
+function allIngredientGroups(payload) {
+  const recipe = payload.recipe, groups = [...recipe.ingredientGroups];
+  if (payload.schemaVersion === 3) for (const block of recipe.instructionSequence ?? []) if (block.kind === 'method') for (const method of block.methods) groups.push(...(method.ingredientGroups ?? []));
+  return groups;
+}
+
+function scopedSteps(payload) {
+  const recipe = payload.recipe;
+  if (payload.schemaVersion !== 3 || !recipe.instructionSequence) return [{methodId:null,ingredientIds:recipe.ingredientGroups.flatMap((group)=>group.items.map((item)=>item.id)),steps:recipe.instructionGroups.flatMap((group)=>group.steps)}];
+  const sharedIds = recipe.ingredientGroups.flatMap((group)=>group.items.map((item)=>item.id)), scopes=[];
+  for (const block of recipe.instructionSequence) {
+    if (block.kind === 'shared') scopes.push({methodId:null,ingredientIds:sharedIds,steps:block.groups.flatMap((group)=>group.steps)});
+    else for (const method of block.methods) scopes.push({methodId:method.id,ingredientIds:[...sharedIds,...(method.ingredientGroups??[]).flatMap((group)=>group.items.map((item)=>item.id))],steps:method.instructionGroups.flatMap((group)=>group.steps)});
+  }
+  return scopes;
+}
+
+export function projectRecipeMethod(payload, methodId = payload.recipe.defaultMethodId) {
+  validateRecipe(payload);
+  if (payload.schemaVersion !== 3) return structuredClone(payload.recipe);
+  const recipe=payload.recipe;
+  if (!recipe.instructionSequence) return structuredClone(recipe);
+  const block=recipe.instructionSequence.find((item)=>item.kind==='method');
+  const method=block.methods.find((item)=>item.id===methodId);
+  if (!method) throw new ContractError('selected method does not exist');
+  const ingredientGroups=[...recipe.ingredientGroups,...(method.ingredientGroups??[])];
+  const instructionGroups=[];
+  for (const item of recipe.instructionSequence) instructionGroups.push(...(item.kind==='shared'?item.groups:item.methods.find((entry)=>entry.id===methodId).instructionGroups));
+  const equipment=[],seen=new Set();
+  for (const label of [...(recipe.equipment??[]),...(method.equipment??[])]) { const key=label.trim().replace(/\s+/g,' ').toLocaleLowerCase(); if(!seen.has(key)){seen.add(key);equipment.push(label);} }
+  return {...structuredClone(recipe),ingredientGroups,instructionGroups,equipment,...(method.times?{methodTimes:method.times}:{})};
 }
 
 export function validateEnvelope(envelope) {

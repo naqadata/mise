@@ -5,6 +5,7 @@ import path from 'node:path';
 const fixture = JSON.parse(fs.readFileSync(path.resolve(process.cwd(), '../../contracts/fixture-synthetic-a.json'), 'utf8'));
 const id = '00000000-0000-4000-8000-000000000001';
 const fixtureV2 = JSON.parse(fs.readFileSync(path.resolve(process.cwd(), '../../contracts/fixture-v2-synthetic.json'), 'utf8'));
+const fixtureV3 = JSON.parse(fs.readFileSync(path.resolve(process.cwd(), '../../contracts/fixture-v3-synthetic.json'), 'utf8'));
 
 function instructionFixture(text: string, content: unknown[], timers: unknown[] = []) {
   const document = JSON.parse(JSON.stringify(fixtureV2));
@@ -110,6 +111,102 @@ test('v2 editor preserves matching reference IDs and lets the cook review timer 
   await page.getByRole('button',{name:'Save changes'}).click();
   expect(updated.recipe.instructionGroups[0].steps[0].content.filter((part: {kind:string})=>part.kind==='ingredient_quantity').map((part: {id:string})=>part.id)).toEqual(['ref-tomato-half','ref-flour-half']);
   expect(updated.recipe.instructionGroups[0].steps[0].timerSuggestions).toEqual([{id:'timer-simmer-covered',label:'Covered simmer',seconds:300}]);
+});
+
+test('v3 editor edits the selected method and preserves shared sequence and other methods', async ({ page }, testInfo) => {
+  await basicRoutes(page); let updated: typeof fixtureV3 | undefined;
+  await page.route(`**/api/recipes/${id}`, route => route.request().method() === 'GET'
+    ? route.fulfill({status:200,headers:{etag:'"9"'},json:{id,revision:9,payload:fixtureV3}})
+    : (updated=route.request().postDataJSON(),route.fulfill({status:204})));
+  const loadedRecipe = page.waitForResponse(response => response.url().endsWith(`/api/recipes/${id}`));
+  await page.goto(`/?editor=${id}`);
+  await loadedRecipe;
+  await expect(page.getByRole('heading', { name: 'Edit recipe' })).toBeVisible();
+  await page.getByLabel('Ingredient scope').selectOption('grill');
+  await page.getByRole('button', { name: 'Add ingredient group' }).click();
+  await page.getByLabel('Ingredient', { exact: true }).last().fill('Pecan chips');
+  await page.getByLabel('Display text').last().fill('1 tablespoon pecan chips');
+  await page.getByLabel('Ingredient scope').selectOption('shared');
+  await expect(page.getByLabel('Instruction scope')).toHaveValue('oven');
+  await page.setViewportSize({width:390,height:844});
+  await page.screenshot({path:testInfo.outputPath('v3-editor-method-scope-mobile.png'),fullPage:true});
+  await page.locator('.editor-step textarea').fill('Roast in the convection oven until the tomatoes soften.');
+  await page.getByRole('button',{name:'Review instruction changes'}).click();
+  await page.getByRole('button',{name:'Apply reviewed changes'}).click();
+  await page.getByLabel('Instruction scope').selectOption('shared-0');
+  await page.locator('.editor-step textarea').first().fill('Prepare the tomatoes and spices.');
+  await page.getByRole('button',{name:'Save changes'}).click();
+  const shared = updated.recipe.instructionSequence.filter((block: {kind:string})=>block.kind==='shared');
+  expect(shared[0].groups[0].steps[0].text).toBe('Prepare the tomatoes and spices.');
+  expect(shared[1]).toEqual(fixtureV3.recipe.instructionSequence[2]);
+  const methods = updated.recipe.instructionSequence.find((block: {kind:string})=>block.kind==='method').methods;
+  expect(methods.find((method: {id:string})=>method.id==='oven').instructionGroups[0].steps[0].text).toBe('Roast in the convection oven until the tomatoes soften.');
+  expect(methods.find((method: {id:string})=>method.id==='grill').ingredientGroups.at(-1).items[0].name).toBe('Pecan chips');
+  expect(methods.find((method: {id:string;instructionGroups:unknown})=>method.id==='grill').instructionGroups).toEqual(fixtureV3.recipe.instructionSequence[1].methods[1].instructionGroups);
+});
+
+test('creates, saves, and reopens a three-method recipe with a chosen default', async ({ page }) => {
+  await basicRoutes(page);
+  const newId = '00000000-0000-4000-8000-000000000060';
+  let posted: typeof fixtureV3 | undefined;
+  await page.route(`**/api/recipes/${newId}`, route => route.fulfill({ status: 200, headers: { etag: '"2"' }, json: { id: newId, revision: 2, payload: posted } }));
+  await page.route('**/api/recipes', route => {
+    if (route.request().method() === 'POST') { posted = route.request().postDataJSON(); return route.fulfill({ status: 201, json: { id: newId } }); }
+    return route.fulfill({ json: { items: [] } });
+  });
+  await page.goto('/?editor=new');
+  await page.getByLabel('Title').fill('Synthetic multi-method chicken');
+  await page.getByLabel('Ingredient', { exact: true }).fill('Chicken');
+  await page.getByLabel('Display text').fill('1 whole chicken');
+  await page.locator('.editor-step textarea').fill('Spatchcock and season the chicken.');
+  await page.getByRole('button', { name: 'Create alternative methods' }).click();
+  await page.getByLabel('Method 1 name').fill('Convection oven');
+  await page.getByLabel('Method 2 name').fill('Indirect grill');
+  await page.getByRole('button', { name: 'Add method' }).click();
+  await page.getByLabel('Method 3 name').fill('Pecan-smoked grill');
+  await page.getByRole('button', { name: 'Add shared section after current sequence' }).click();
+  await page.locator('.editor-step textarea').first().fill('Rest the chicken before serving.');
+  for (const [name, instruction] of [
+    ['Convection oven', 'Roast until the chicken is cooked through.'],
+    ['Indirect grill', 'Grill over indirect heat until cooked through.'],
+    ['Pecan-smoked grill', 'Smoke with pecan chips until cooked through.'],
+  ]) {
+    await page.getByLabel('Instruction scope').selectOption({ label: name });
+    await page.locator('.editor-step textarea').first().fill(instruction);
+  }
+  await page.getByLabel('Instruction scope').selectOption({ label: 'Shared steps · section 3' });
+  await expect(page.locator('.editor-step textarea').first()).toHaveValue('Rest the chicken before serving.');
+  await page.getByLabel('Default method').selectOption({ label: 'Pecan-smoked grill' });
+  await page.getByRole('button', { name: 'Create recipe' }).click();
+  expect(posted?.schemaVersion).toBe(3);
+  expect(posted?.recipe.defaultMethodId).toBe(posted?.recipe.instructionSequence.find((block: {kind:string}) => block.kind === 'method').methods[2].id);
+  expect(posted?.recipe.instructionSequence.map((block: {kind:string}) => block.kind)).toEqual(['shared', 'method', 'shared']);
+  expect(posted?.recipe.instructionSequence.find((block: {kind:string}) => block.kind === 'method').methods.map((method: {name:string}) => method.name)).toEqual(['Convection oven', 'Indirect grill', 'Pecan-smoked grill']);
+  await page.getByRole('button', { name: 'Edit recipe' }).click();
+  await expect(page.getByRole('heading', { name: 'Edit recipe' })).toBeVisible();
+  await expect(page.getByLabel('Default method')).toHaveValue(posted?.recipe.defaultMethodId);
+  await expect(page.getByLabel('Instruction scope')).toHaveValue(posted?.recipe.defaultMethodId);
+});
+
+test('converting a v2 recipe retains shared step, ingredient, reference, and timer identities', async ({ page }) => {
+  await basicRoutes(page); let updated: typeof fixtureV3 | undefined;
+  await page.route(`**/api/recipes/${id}`, route => route.request().method() === 'GET'
+    ? route.fulfill({ status: 200, headers: { etag: '"5"' }, json: { id, revision: 5, payload: fixtureV2 } })
+    : (updated = route.request().postDataJSON(), route.fulfill({ status: 204 })));
+  await page.goto(`/?editor=${id}`);
+  await page.getByRole('button', { name: 'Create alternative methods' }).click();
+  await page.getByLabel('Instruction scope').selectOption({ label: 'Oven' });
+  await page.locator('.editor-step textarea').first().fill('Roast using the existing shared ingredients.');
+  await page.getByLabel('Instruction scope').selectOption({ label: 'Grill' });
+  await page.locator('.editor-step textarea').first().fill('Grill using the existing shared ingredients.');
+  await page.getByRole('button', { name: 'Save changes' }).click();
+  expect(updated?.schemaVersion).toBe(3);
+  const shared = updated?.recipe.instructionSequence.find((block: {kind:string}) => block.kind === 'shared');
+  expect(shared?.groups).toEqual(fixtureV2.recipe.instructionGroups);
+  expect(updated?.recipe.ingredientGroups).toEqual(fixtureV2.recipe.ingredientGroups);
+  const firstStep = shared?.groups[0].steps[0];
+  expect(firstStep.content.map((part: {kind:string;id?:string}) => part.kind === 'ingredient_quantity' ? part.id : null).filter(Boolean)).toEqual(['ref-tomato-half', 'ref-flour-half']);
+  expect(firstStep.timerSuggestions.map((timer: {id:string}) => timer.id)).toEqual(['timer-simmer-covered', 'timer-simmer-uncovered']);
 });
 
 test('v2 editor resolves invalidated references to readable text on desktop', async ({ page }, testInfo) => {

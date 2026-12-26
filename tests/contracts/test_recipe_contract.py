@@ -11,6 +11,7 @@ from mise_api.contract import (
     canonical_digest,
     normalize_rationals,
     parse_json,
+    project_recipe_method,
     resolve_quantity_reference,
     validate_envelope,
     validate_recipe,
@@ -34,6 +35,30 @@ POSITIVE = [json.loads((ROOT / "contracts" / name).read_text()) for name in (
 V2_FIXTURE = json.loads((ROOT / "contracts/fixture-v2-synthetic.json").read_text())
 V2_ENVELOPE = json.loads((ROOT / "contracts/fixture-envelope-v2-synthetic.json").read_text())
 V2_NEGATIVE = json.loads((ROOT / "contracts/v2-negative-cases.json").read_text())
+V3_FIXTURE = json.loads((ROOT / "contracts/fixture-v3-synthetic.json").read_text())
+
+
+def test_v3_shared_and_method_content_validate_and_project_deterministically() -> None:
+    assert validate_recipe(copy.deepcopy(V3_FIXTURE)) == V3_FIXTURE
+    oven = project_recipe_method(V3_FIXTURE)
+    smoked = project_recipe_method(V3_FIXTURE, "smoked")
+    assert [item["id"] for group in oven["ingredientGroups"] for item in group["items"]] == ["tomato", "flour", "salt", "oil"]
+    assert [item["id"] for group in smoked["ingredientGroups"] for item in group["items"]][-1] == "pecan-chips"
+    assert [step["id"] for group in oven["instructionGroups"] for step in group["steps"]] == ["prep", "cook-oven", "rest"]
+    assert [step["id"] for group in smoked["instructionGroups"] for step in group["steps"]] == ["prep", "cook-smoked", "rest"]
+    assert "smoker box" not in oven["equipment"] and "smoker box" in smoked["equipment"]
+
+
+def test_v3_rejects_invalid_default_and_cross_method_ingredient_reference() -> None:
+    candidate = copy.deepcopy(V3_FIXTURE)
+    candidate["recipe"]["defaultMethodId"] = "missing"
+    with pytest.raises(ContractError, match="defaultMethodId"):
+        validate_recipe(candidate)
+    candidate = copy.deepcopy(V3_FIXTURE)
+    step = candidate["recipe"]["instructionSequence"][1]["methods"][0]["instructionGroups"][0]["steps"][0]
+    step["ingredientIds"].append("pecan-chips")
+    with pytest.raises(ContractError, match="ingredient references"):
+        validate_recipe(candidate)
 
 
 def test_sanitized_synthetic_fixture_matches_m0_schema() -> None:
