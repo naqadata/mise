@@ -1,0 +1,10 @@
+{
+  "name": "@mise/core",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    "./quantity": "./src/quantityDisplay.ts",
+    "./recipe-projection": "./src/recipeProjection.ts"
+  }
+}

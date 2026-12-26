@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import type { Ingredient } from './quantityDisplay';
+import type { Ingredient } from '@mise/core/quantity';
 import type { CookSession } from './cookSession';
 import { useKitchenTimers } from './KitchenTimers';
 import { useScreenWakeLock } from './useScreenWakeLock';
