@@ -213,6 +213,9 @@ export default function RecipeDetailScreen() {
         </Pressable>
         {recipe.yield?.display ? <Text style={[styles.meta, { color: colors.muted }]}>Yield: {recipe.yield.display}</Text> : null}
       </View>
+      <Pressable accessibilityRole="button" onPress={() => router.push({ pathname: '/session/[id]', params: { id, targetServings } })} style={[styles.startCooking, { backgroundColor: colors.action }]}>
+        <Text style={{ color: colors.onAction, fontWeight: '700', fontSize: 16 }}>Start or resume cooking</Text>
+      </Pressable>
       {favorites.loadError && <AppState kind="error" title="Favorite choices could not be read" description="Favorite changes are paused to protect saved choices. Retry loading before making changes." actionLabel="Retry loading favorites" onAction={favorites.retryLoad} />}
       {favorites.saveError && <AppState kind="error" title="Favorite could not be saved" description="Your current choice is active for this session." actionLabel="Retry saving favorite" onAction={favorites.retrySave} />}
       {methodSaveError && <AppState kind="error" title="Cooking method could not be saved" description="Your selected method is still active for this view." actionLabel="Retry saving method" onAction={saveMethodAgain} />}
@@ -289,6 +292,7 @@ const styles = StyleSheet.create({
   sectionJump: { flexDirection: 'row', alignSelf: 'flex-start', flexWrap: 'wrap', gap: 8, borderWidth: 1, borderRadius: 12, padding: 6 },
   sectionJumpButton: { minHeight: 44, justifyContent: 'center', borderWidth: 1, borderRadius: 9, paddingHorizontal: 14 },
   favoriteButton: { minHeight: 44, justifyContent: 'center', borderRadius: 10, paddingHorizontal: 14 },
+  startCooking: { minHeight: 48, alignSelf: 'flex-start', justifyContent: 'center', paddingHorizontal: 16, borderRadius: 10 },
   meta: { fontSize: 14 },
   photo: { width: '100%', height: 220, borderRadius: 14, backgroundColor: '#d5d5cd' },
   description: { fontSize: 16, lineHeight: 24 },

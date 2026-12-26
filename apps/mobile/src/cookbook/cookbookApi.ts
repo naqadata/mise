@@ -15,6 +15,7 @@ export type RecipeStep = {
   >;
   duration?: DisplayDuration;
   temperatures?: DisplayDuration[];
+  timerSuggestions?: Array<{ id: string; label: string; seconds: number }>;
 };
 export type RecipeGroup<T> = { name?: string; items: T[] };
 export type RecipeInstructionGroup = { name?: string; steps: RecipeStep[] };

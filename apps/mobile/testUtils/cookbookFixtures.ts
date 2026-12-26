@@ -25,7 +25,7 @@ export const syntheticRecipe: RecipeRecord = {
       instructionSequence: [
         { kind: 'shared', groups: [{ name: 'Prepare', steps: [{ id: 'combine', text: 'Combine the ingredients.', content: [{ kind: 'text', text: 'Combine ' }, { kind: 'ingredient_quantity', id: 'beans-reference', ingredientId: 'beans', original: '2 cups white beans', quantity: { kind: 'full' } }, { kind: 'text', text: ' with the salt.' }] }] }] },
         { kind: 'method', methods: [
-          { id: 'stovetop', name: 'Stovetop', instructionGroups: [{ name: 'On the stove', steps: [{ id: 'simmer', text: 'Simmer gently.', duration: { display: '10 minutes' } }] }], times: { cook: { display: '10 minutes' } } },
+          { id: 'stovetop', name: 'Stovetop', instructionGroups: [{ name: 'On the stove', steps: [{ id: 'simmer', text: 'Simmer gently.', duration: { display: '10 minutes' }, timerSuggestions: [{ id: 'simmer-timer', label: 'Check beans', seconds: 600 }] }] }], times: { cook: { display: '10 minutes' } } },
           { id: 'oven', name: 'Oven', instructionGroups: [{ name: 'In the oven', steps: [{ id: 'bake', text: 'Bake until warmed through.', temperatures: [{ display: '180 °C' }] }] }], times: { cook: { display: '20 minutes' } } },
         ] },
       ],
