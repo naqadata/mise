@@ -4,3 +4,4 @@ packages:
   - relay
 allowBuilds:
   esbuild: true
+  '@parcel/watcher': true
