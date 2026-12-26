@@ -44,6 +44,10 @@ typecheck:
 mobile-typecheck:
     mise exec -- pnpm --filter @mise/mobile exec tsc --noEmit
 
+# Run focused native settings and navigation tests.
+mobile-test:
+    mise exec -- pnpm --filter @mise/mobile test
+
 # Build the web workspace.
 build:
     mise exec -- pnpm build

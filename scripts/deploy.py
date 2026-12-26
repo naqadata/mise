@@ -22,6 +22,7 @@ RELEASE_PATHS = (
     "pnpm-lock.yaml",
     "pnpm-workspace.yaml",
     "apps/web",
+    "packages/core",
     "services/api/mise_api",
     "requirements.lock",
     "contracts/recipe-v1.schema.json",

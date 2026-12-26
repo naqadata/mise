@@ -3,9 +3,10 @@
     "name": "Mise",
     "slug": "mise-mobile",
     "version": "1.0.0",
-    "orientation": "portrait",
+    "scheme": "mise",
+    "orientation": "default",
     "icon": "./assets/icon.png",
-    "userInterfaceStyle": "light",
+    "userInterfaceStyle": "automatic",
     "ios": {
       "supportsTablet": true
     },
@@ -17,9 +18,9 @@
         "backgroundImage": "./assets/android-icon-background.png",
         "monochromeImage": "./assets/android-icon-monochrome.png"
       },
-      "predictiveBackGestureEnabled": false
+      "predictiveBackGestureEnabled": true
     },
-    "plugins": ["expo-notifications", "./plugins/withNetworkSecurityConfig"],
+    "plugins": ["expo-router", "expo-notifications", "./plugins/withNetworkSecurityConfig"],
     "web": {
       "favicon": "./assets/favicon.png"
     }
