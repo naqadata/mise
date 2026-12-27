@@ -19,6 +19,10 @@ export default function TabLayout() {
         <NativeTabs.Trigger.Icon md="restaurant" />
         <NativeTabs.Trigger.Label>Sessions</NativeTabs.Trigger.Label>
       </NativeTabs.Trigger>
+      <NativeTabs.Trigger name="timers">
+        <NativeTabs.Trigger.Icon md="timer" />
+        <NativeTabs.Trigger.Label>Timers</NativeTabs.Trigger.Label>
+      </NativeTabs.Trigger>
       <NativeTabs.Trigger name="settings">
         <NativeTabs.Trigger.Icon md="settings" />
         <NativeTabs.Trigger.Label>Settings</NativeTabs.Trigger.Label>

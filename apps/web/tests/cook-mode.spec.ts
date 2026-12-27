@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import { createKitchenTimer } from '../src/KitchenTimerModel';
+import { createKitchenTimer } from '@mise/core/kitchen-timers';
 import { readFile } from 'node:fs/promises';
 
 const recipeId = 'synthetic-cook-mode-recipe';

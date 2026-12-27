@@ -4,6 +4,7 @@ import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { AppState } from '../components/AppState';
 import { FavoritesProvider } from '../cookbook/FavoritesProvider';
 import { SettingsProvider, useSettings } from '../settings/SettingsProvider';
+import { KitchenTimersProvider } from '../timers/KitchenTimersProvider';
 
 function ApplicationNavigation() {
   const { ready, effectiveTheme, colors } = useSettings();
@@ -36,7 +37,9 @@ export default function RootLayout() {
     <SafeAreaProvider>
       <SettingsProvider>
         <FavoritesProvider>
-          <ApplicationNavigation />
+          <KitchenTimersProvider>
+            <ApplicationNavigation />
+          </KitchenTimersProvider>
         </FavoritesProvider>
       </SettingsProvider>
     </SafeAreaProvider>

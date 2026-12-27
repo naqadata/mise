@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import { createKitchenTimer, finishExpiredTimers, formatTimerRemaining, mergeKitchenTimers, parseStoredTimers, timerRemainingMs } from '../src/KitchenTimerModel';
+import { createKitchenTimer, finishExpiredTimers, formatTimerRemaining, mergeKitchenTimers, parseStoredTimers, timerRemainingMs } from '@mise/core/kitchen-timers';
 
 test('absolute deadlines keep elapsed time stable and format remaining duration', () => {
   const started = createKitchenTimer({ label: 'Simmer', seconds: 90 }, 1_000, 'timer-1');
