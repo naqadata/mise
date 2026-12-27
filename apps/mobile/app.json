@@ -21,7 +21,7 @@
       },
       "predictiveBackGestureEnabled": true
     },
-    "plugins": ["expo-router", "expo-notifications", "./plugins/withNetworkSecurityConfig"],
+    "plugins": ["expo-router", "expo-notifications", "expo-sharing", "./plugins/withNetworkSecurityConfig"],
     "web": {
       "favicon": "./assets/favicon.png"
     }
