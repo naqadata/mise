@@ -7,8 +7,10 @@ import { File, Paths } from 'expo-file-system';
 import * as Sharing from 'expo-sharing';
 import { Image, Pressable, ScrollView, StyleSheet, Text, TextInput, View, type ScrollViewInstance } from 'react-native';
 import { AppState, Page } from '../../components/AppState';
+import { useCookbookCache } from '../../cookbook/CookbookCacheProvider';
 import { useFavorites } from '../../cookbook/FavoritesProvider';
 import { getRecipe, type Recipe, type RecipeInstructionGroup, type RecipeRecord, type RecipeStep } from '../../cookbook/cookbookApi';
+import { getRecipeWithOfflineFallback } from '../../cookbook/offlineCookbookRepository';
 import { createRecipeShareFileName, createRecipeShareJson } from '../../cookbook/recipeSharing';
 import { useSettings } from '../../settings/SettingsProvider';
 
@@ -78,6 +80,7 @@ export default function RecipeDetailScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const { colors, displayMode, unitPreferences } = useSettings();
   const favorites = useFavorites();
+  const cookbookCache = useCookbookCache();
   const [record, setRecord] = useState<RecipeRecord | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -113,7 +116,7 @@ export default function RecipeDetailScreen() {
     setError('');
     setMethodSaveError(false);
     setPhotoFailed(false);
-    void getRecipe(id, controller.signal).then(async (loaded) => {
+    void getRecipeWithOfflineFallback(id, controller.signal).then(async (loaded) => {
       const recipe = loaded.payload.recipe;
       const methods = recipeMethods(recipe as RecipeWithMethods);
       const fallback = recipe.defaultMethodId || methods[0]?.id || '';
@@ -203,7 +206,8 @@ export default function RecipeDetailScreen() {
   if (loading && !record) return <Page title="Recipe" description="Loading the selected recipe."><AppState kind="loading" title="Loading recipe" description="Reading the canonical recipe from your private cookbook." /></Page>;
   if (error || !record || !recipe) return <Page title="Recipe unavailable" description="Return to your cookbook or retry the request."><AppState kind="error" title="Recipe unavailable" description={error || 'This recipe could not be loaded.'} actionLabel="Try again" onAction={() => setRetryCount((count) => count + 1)} /><Pressable accessibilityRole="button" onPress={goBack} style={[styles.backButton, { borderColor: colors.divider }]}><Text style={{ color: colors.action, fontWeight: '700' }}>Back to cookbook</Text></Pressable></Page>;
 
-  const firstImageUrl = photo?.reference;
+  const cachedPhotoUrl = photo ? cookbookCache.photoUri(photo.reference) : null;
+  const firstImageUrl = photo && (cachedPhotoUrl || cookbookCache.connection !== 'offline') ? cachedPhotoUrl || photo.reference : undefined;
   return (
     <Page
       title={recipe.title}
@@ -247,6 +251,7 @@ export default function RecipeDetailScreen() {
       <Pressable accessibilityRole="button" onPress={() => router.push({ pathname: '/session/[id]', params: { id, targetServings } })} style={[styles.startCooking, { backgroundColor: colors.action }]}>
         <Text style={{ color: colors.onAction, fontWeight: '700', fontSize: 16 }}>Start or resume cooking</Text>
       </Pressable>
+      {cookbookCache.connection === 'offline' && <Text accessibilityRole="summary" style={[styles.meta, { color: colors.muted }]}>Offline copy · last refreshed {cookbookCache.snapshot ? new Date(cookbookCache.snapshot.refreshedAt).toLocaleString() : 'not available'}</Text>}
       <Pressable accessibilityRole="button" accessibilityState={{ disabled: sharing }} disabled={sharing} onPress={() => { void shareRecipe(); }} style={[styles.shareButton, { borderColor: colors.divider, backgroundColor: colors.surface, opacity: sharing ? 0.6 : 1 }]}>
         <Text style={{ color: colors.action, fontWeight: '700' }}>{sharing ? 'Preparing recipe…' : 'Edit with ChatGPT'}</Text>
       </Pressable>
@@ -256,7 +261,7 @@ export default function RecipeDetailScreen() {
       {methodSaveError && <AppState kind="error" title="Cooking method could not be saved" description="Your selected method is still active for this view." actionLabel="Retry saving method" onAction={saveMethodAgain} />}
       {firstImageUrl && !photoFailed && <Image accessibilityLabel={photo?.caption || `${recipe.title} photo`} source={{ uri: firstImageUrl }} onError={() => setPhotoFailed(true)} resizeMode="cover" style={styles.photo} />}
       {photoFailed && <AppState kind="empty" title="Photo unavailable" description={photo?.caption || 'The recipe photo could not be loaded.'} />}
-      {!firstImageUrl && recipe.photos?.length ? <AppState kind="empty" title="Photo unavailable" description="This photo reference is not currently served by the cookbook API." /> : null}
+      {!firstImageUrl && recipe.photos?.length ? <AppState kind="empty" title="Photo unavailable" description={cookbookCache.connection === 'offline' ? 'This photo is not saved on this device.' : 'This photo reference is not currently served by the cookbook API.'} /> : null}
       {recipe.description ? <Text style={[styles.description, { color: colors.muted }]}>{recipe.description}</Text> : null}
       <View style={[styles.facts, { backgroundColor: colors.surface, borderColor: colors.divider }]}>
       {[

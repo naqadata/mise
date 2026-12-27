@@ -1,4 +1,5 @@
 import { Stack } from 'expo-router';
+import { CookbookCacheProvider } from '../src/cookbook/CookbookCacheProvider';
 import { FavoritesProvider } from '../src/cookbook/FavoritesProvider';
 import { SettingsProvider } from '../src/settings/SettingsProvider';
 import { KitchenTimersProvider } from '../src/timers/KitchenTimersProvider';
@@ -9,7 +10,7 @@ import SessionDestination from '../src/app/session/[id]';
 import TimersScreen from '../src/app/(tabs)/timers';
 
 export function TestLayout() {
-  return <SettingsProvider><FavoritesProvider><KitchenTimersProvider><Stack screenOptions={{ headerShown: false }} /></KitchenTimersProvider></FavoritesProvider></SettingsProvider>;
+  return <SettingsProvider><FavoritesProvider><CookbookCacheProvider autoRefresh={false}><KitchenTimersProvider><Stack screenOptions={{ headerShown: false }} /></KitchenTimersProvider></CookbookCacheProvider></FavoritesProvider></SettingsProvider>;
 }
 
 export const miseRoutes = {

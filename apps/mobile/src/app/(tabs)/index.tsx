@@ -3,9 +3,11 @@ import { useFocusEffect, router } from 'expo-router';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, TextInput, View, type ScrollViewInstance } from 'react-native';
 import { AppState, Page } from '../../components/AppState';
+import { useCookbookCache } from '../../cookbook/CookbookCacheProvider';
 import { useFavorites } from '../../cookbook/FavoritesProvider';
 import { RecipeCard } from '../../cookbook/RecipeCard';
-import { checkCookbookHealth, searchRecipes, type Category, type RecipeRecord, type RecipeSearchResult } from '../../cookbook/cookbookApi';
+import { checkCookbookHealth, type Category, type RecipeRecord, type RecipeSearchResult } from '../../cookbook/cookbookApi';
+import { searchRecipesWithOfflineFallback } from '../../cookbook/offlineCookbookRepository';
 import { useSettings } from '../../settings/SettingsProvider';
 
 type LibrarySection = 'all' | 'favorites' | 'recent';
@@ -43,6 +45,7 @@ function FilterChips({ label, items, selected, onSelect }: { label: string; item
 export default function LibraryScreen() {
   const { colors } = useSettings();
   const favorites = useFavorites();
+  const cookbookCache = useCookbookCache();
   const [section, setSection] = useState<LibrarySection>('all');
   const [query, setQuery] = useState('');
   const [debouncedQuery, setDebouncedQuery] = useState('');
@@ -89,10 +92,12 @@ export default function LibraryScreen() {
     try {
       await checkCookbookHealth();
       setConnection('connected');
+      void cookbookCache.refresh();
     } catch {
       setConnection('unavailable');
+      void cookbookCache.refresh();
     }
-  }, []);
+  }, [cookbookCache.refresh]);
 
   useFocusEffect(useCallback(() => {
     let active = true;
@@ -151,7 +156,7 @@ export default function LibraryScreen() {
         let firstResult: RecipeSearchResult | null = null;
         for (let page = 0; page < pagesToRefresh; page += 1) {
           if (page > 0 && firstResult && items.length >= firstResult.total) break;
-          const response = await searchRecipes({
+          const response = await searchRecipesWithOfflineFallback({
             query: debouncedQuery,
             category: category || null,
             tag: tag || null,
@@ -202,7 +207,7 @@ export default function LibraryScreen() {
     pageRequest.current = controller;
     setLoadingMore(true);
     try {
-      const response = await searchRecipes({
+      const response = await searchRecipesWithOfflineFallback({
         query: debouncedQuery,
         category: category || null,
         tag: tag || null,
@@ -245,8 +250,11 @@ export default function LibraryScreen() {
   return (
     <Page title="Cookbook" description="Your recipes, ready for the kitchen." scrollViewRef={scrollViewRef} onScroll={(event) => { scrollOffset.current = event.nativeEvent.contentOffset.y; }}>
       {connection === 'checking' && <View style={styles.connection}><ActivityIndicator size="small" color={colors.action} /><Text style={{ color: colors.muted }}>Checking cookbook service…</Text></View>}
-      {connection === 'connected' && <Text accessibilityRole="summary" style={[styles.connectionText, { color: colors.muted }]}>Connected to your cookbook service</Text>}
-      {connection === 'unavailable' && <AppState kind="disconnected" title="Cookbook service unavailable" description="Check the trusted LAN connection. Your recipes will appear when the service is reachable." actionLabel="Retry connection" onAction={() => { void refreshConnection(); }} />}
+      {connection === 'connected' && <Text accessibilityRole="summary" style={[styles.connectionText, { color: colors.muted }]}>{cookbookCache.snapshot ? `Offline copy ready · refreshed ${new Date(cookbookCache.snapshot.refreshedAt).toLocaleString()}` : 'Connected to your cookbook service'}</Text>}
+      {connection === 'unavailable' && cookbookCache.snapshot && <AppState kind="disconnected" title="Offline cookbook" description={`${cookbookCache.snapshot.records.length} recipes are saved on this device. Last refreshed ${new Date(cookbookCache.snapshot.refreshedAt).toLocaleString()}.`} actionLabel={cookbookCache.refreshing ? 'Refreshing cookbook…' : 'Refresh offline copy'} onAction={() => { void cookbookCache.refresh(); }} />}
+      {connection === 'unavailable' && !cookbookCache.snapshot && <AppState kind="disconnected" title="Cookbook service unavailable" description={cookbookCache.refreshing ? 'Preparing an offline copy while the cookbook service is reachable.' : 'No offline cookbook is available yet. Connect to the trusted LAN and refresh to save one.'} actionLabel={cookbookCache.refreshing ? undefined : 'Retry connection'} onAction={() => { void refreshConnection(); }} />}
+      {cookbookCache.refreshError && cookbookCache.snapshot && <AppState kind="error" title="Offline copy was not refreshed" description={`${cookbookCache.refreshError} The previous complete copy is still available.`} actionLabel="Retry refresh" onAction={() => { void cookbookCache.refresh(); }} />}
+      {cookbookCache.cacheError && <AppState kind="error" title="Offline copy could not be read" description={cookbookCache.cacheError} actionLabel="Refresh offline copy" onAction={() => { void cookbookCache.refresh(); }} />}
 
       <View accessibilityRole="tablist" accessibilityLabel="Recipe collections" style={styles.sections}>
         {([

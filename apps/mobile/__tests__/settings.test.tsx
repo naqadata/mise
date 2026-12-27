@@ -1,6 +1,7 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { cleanup, fireEvent, render, waitFor } from '@testing-library/react-native';
 import { SettingsProvider } from '../src/settings/SettingsProvider';
+import { CookbookCacheProvider } from '../src/cookbook/CookbookCacheProvider';
 import { parseDisplayMode, parseThemeMode, parseUnitPreferences, settingsKeys } from '../src/settings/settingsModel';
 import { createSettingsWriteQueue, type SettingKey } from '../src/settings/settingsPersistence';
 import SettingsScreen from '../src/app/(tabs)/settings';
@@ -28,7 +29,7 @@ describe('native settings', () => {
   });
 
   it('applies and persists theme and measurement choices', async () => {
-    const view = await render(<SettingsProvider><SettingsScreen /></SettingsProvider>);
+    const view = await render(<SettingsProvider><CookbookCacheProvider autoRefresh={false}><SettingsScreen /></CookbookCacheProvider></SettingsProvider>);
     fireEvent.press(await view.findByRole('radio', { name: 'Dark' }));
     fireEvent.press(view.getByRole('radio', { name: 'Metric' }));
     await waitFor(async () => {
