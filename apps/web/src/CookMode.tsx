@@ -42,8 +42,10 @@ export function CookMode({ recipeId, recipe, session, storageAvailable, methodOp
   const activeStepId = session.activeStepId;
   const checkedIds = new Set(session.checkedIngredientIds);
   const timers = useKitchenTimers();
+  const runningTimerCount = timers.timers.filter(timer => timer.status === 'running').length;
   const screenWake = useScreenWakeLock();
   const [timerError, setTimerError] = useState<{ stepId: string; message: string } | null>(null);
+  const [mobileSettingsOpen, setMobileSettingsOpen] = useState(false);
   const [currentStepOffscreen, setCurrentStepOffscreen] = useState(false);
   const stepNodes = useRef(new Map<string, HTMLButtonElement>());
   const ingredientsDialog = useRef<HTMLDialogElement>(null);
@@ -111,6 +113,19 @@ export function CookMode({ recipeId, recipe, session, storageAvailable, methodOp
 
   return <section className="cook-mode" aria-label="Cooking mode">
     <header className="cook-mode-header">
+      <div className="cook-mobile-session-actions">
+        <button type="button" className="secondary cook-mobile-back" aria-label="Exit cooking" onClick={onExit}>← Recipe</button>
+        <div className="cook-session-settings">
+          <button type="button" className="cook-session-settings-trigger" aria-label="Session settings" aria-expanded={mobileSettingsOpen} aria-controls="cook-session-settings-panel" onClick={() => setMobileSettingsOpen(open => !open)}><span aria-hidden="true">⋯</span></button>
+          {mobileSettingsOpen && <div id="cook-session-settings-panel" className="cook-session-settings-panel">
+            <div className="screen-wake-control">
+              <button type="button" className="secondary" aria-pressed={screenWake.enabled} onClick={screenWake.toggle}>{screenWake.enabled ? 'Turn off screen wake' : 'Keep screen awake'}</button>
+              <p role="status" aria-live="polite">{screenWake.status}</p>
+            </div>
+            <button type="button" className="secondary" onClick={() => startOverDialog.current?.showModal()}>Start over</button>
+          </div>}
+        </div>
+      </div>
       <div>
         <p className="eyebrow">COOK MODE{recipe.category ? ` · ${recipe.category}` : ''}{recipe.cuisine ? ` · ${recipe.cuisine}` : ''}</p>
         <h1>{recipe.title}</h1>
@@ -135,11 +150,11 @@ export function CookMode({ recipeId, recipe, session, storageAvailable, methodOp
     </header>
 
     <nav className="cook-mobile-controls" aria-label="Cooking controls">
-      <button type="button" onClick={() => ingredientsDialog.current?.showModal()}>Ingredients</button>
-      <button type="button" disabled={activeIndex <= 0} onClick={() => scrollToStep(activeIndex - 1)}>Previous</button>
-      <button type="button" disabled={!currentStepOffscreen} onClick={() => scrollToStep(activeIndex)}>Current step</button>
-      <button type="button" disabled={activeIndex >= steps.length - 1} onClick={() => scrollToStep(activeIndex + 1)}>Next</button>
-      <button type="button" onClick={() => timers.openPanel()}>Timers</button>
+      <button type="button" aria-label={`Ingredients ${checkedIds.size} of ${recipe.ingredientGroups.reduce((count, group) => count + group.items.length, 0)} checked`} onClick={() => ingredientsDialog.current?.showModal()}><span aria-hidden="true">☷</span><small>{checkedIds.size}/{recipe.ingredientGroups.reduce((count, group) => count + group.items.length, 0)}</small></button>
+      <button type="button" aria-label="Previous step" disabled={activeIndex <= 0} onClick={() => scrollToStep(activeIndex - 1)}><span aria-hidden="true">←</span></button>
+      <button type="button" aria-label={`Return to active step ${activeIndex + 1} of ${steps.length}${currentStepOffscreen ? ', currently off screen' : ''}`} onClick={() => scrollToStep(activeIndex)}>{activeIndex + 1} / {steps.length}</button>
+      <button type="button" aria-label="Next step" disabled={activeIndex >= steps.length - 1} onClick={() => scrollToStep(activeIndex + 1)}><span aria-hidden="true">→</span></button>
+      <button type="button" aria-label={`Timers${runningTimerCount ? `, ${runningTimerCount} running` : ''}`} onClick={() => timers.openPanel()}><span aria-hidden="true">◷</span>{runningTimerCount > 0 && <small>{runningTimerCount}</small>}</button>
     </nav>
     {!storageAvailable && <p className="quantity-notice" role="status">Browser storage is unavailable. Cooking progress will stay in memory until you leave or reload this page.</p>}
 
@@ -152,10 +167,10 @@ export function CookMode({ recipeId, recipe, session, storageAvailable, methodOp
       <section className="cook-instructions" aria-label="Instructions">
         {quantityNoticeVisible && <p className="quantity-notice">Only linked instruction quantities adjust; amounts left in prose remain as written when servings or measurement units change.</p>}
         <nav className="cook-step-navigation" aria-label="Step navigation">
-          <button type="button" className="secondary" disabled={activeIndex <= 0} onClick={() => scrollToStep(activeIndex - 1)}>Previous</button>
-          <button type="button" className="secondary" disabled={!currentStepOffscreen} onClick={() => scrollToStep(activeIndex)}>Return to current step</button>
-          <button type="button" className="secondary" disabled={activeIndex >= steps.length - 1} onClick={() => scrollToStep(activeIndex + 1)}>Next</button>
-          <button type="button" className="secondary" onClick={() => timers.openPanel()}>Timers</button>
+          <button type="button" className="secondary" aria-label="Previous step" disabled={activeIndex <= 0} onClick={() => scrollToStep(activeIndex - 1)}>← Previous</button>
+          <button type="button" className="secondary" aria-label={`Return to active step ${activeIndex + 1} of ${steps.length}`} onClick={() => scrollToStep(activeIndex)}>{activeIndex + 1} / {steps.length}</button>
+          <button type="button" className="secondary" aria-label="Next step" disabled={activeIndex >= steps.length - 1} onClick={() => scrollToStep(activeIndex + 1)}>Next →</button>
+          <button type="button" className="secondary" aria-label={`Timers${runningTimerCount ? `, ${runningTimerCount} running` : ''}`} onClick={() => timers.openPanel()}>Timers{runningTimerCount ? ` · ${runningTimerCount}` : ''}</button>
         </nav>
         <div className="cook-instruction-groups">
           {recipe.instructionGroups.map((group, groupIndex) => <section className="cook-instruction-group" key={`${group.name || 'method'}-${groupIndex}`}>

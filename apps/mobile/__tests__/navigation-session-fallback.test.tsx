@@ -9,7 +9,7 @@ it('falls back from the actual Mise session route to Sessions when no history ex
   const view = await renderRouter(miseRoutes, { initialUrl: '/session/session-2' });
   await view.findByText('Instructions');
   expect(testRouter.canGoBack()).toBe(false);
-  fireEvent.press(view.getByRole('button', { name: '← Sessions' }));
+  fireEvent.press(view.getByRole('button', { name: 'Back to sessions' }));
   await view.findByText('Cooking sessions');
   expect(view.getPathname()).toBe('/sessions');
 });

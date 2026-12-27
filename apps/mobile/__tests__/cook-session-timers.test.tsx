@@ -16,8 +16,8 @@ afterEach(async () => { await cleanup(); if (appStateDescriptor) Object.definePr
 
 it('exposes method-projected timer suggestions with their associated step', async () => {
   const view = await renderRouter(miseRoutes, { initialUrl: `/session/${syntheticRecipe.id}` });
-  await view.findByText('Current 1/2');
-  await fireEvent.press(view.getByRole('button', { name: 'Open timer suggestions' }));
+  await view.findByText('1 / 2');
+  await fireEvent.press(view.getByRole('button', { name: /^Timers/ }));
   await view.findByText('Step timers');
   expect(view.getByText('Check beans')).toBeTruthy();
   expect(view.getByText(/10 min.*Simmer gently/)).toBeTruthy();
@@ -29,13 +29,15 @@ it('exposes method-projected timer suggestions with their associated step', asyn
 it('keeps the screen awake only after the cook-mode control is enabled', async () => {
   Object.defineProperty(AppState, 'currentState', { configurable: true, value: 'active' });
   const view = await renderRouter(miseRoutes, { initialUrl: `/session/${syntheticRecipe.id}` });
-  await view.findByText('Current 1/2');
+  await view.findByText('1 / 2');
   expect(KeepAwake.activateKeepAwakeAsync).not.toHaveBeenCalled();
 
-  await fireEvent.press(view.getByRole('checkbox', { name: 'Keep screen awake' }));
+  await fireEvent.press(view.getByRole('button', { name: 'Session settings' }));
+  await view.findByText('Session settings');
+  await fireEvent.press(view.getByTestId('keep-awake-setting-switch'));
   expect(KeepAwake.activateKeepAwakeAsync).toHaveBeenCalledWith('mise-cook-mode');
   expect(view.getByText('Screen awake')).toBeTruthy();
 
-  await fireEvent.press(view.getByRole('checkbox', { name: 'Screen awake' }));
+  await fireEvent.press(view.getByTestId('keep-awake-setting-switch'));
   expect(KeepAwake.deactivateKeepAwake).toHaveBeenCalledWith('mise-cook-mode');
 });

@@ -21,8 +21,8 @@ it('requires method-switch confirmation and carries shared ingredient checks bet
   const view = await renderRouter(miseRoutes, { initialUrl: `/recipe/${syntheticRecipe.id}` });
   await view.findByText('Skillet beans');
   await fireEvent.press(view.getByRole('button', { name: 'Start or resume cooking' }));
-  await view.findByText('Current 1/2');
-  await fireEvent.press(view.getByRole('button', { name: 'Open ingredient checklist' }));
+  await view.findByText('1 / 2');
+  await fireEvent.press(view.getByRole('button', { name: /Ingredients 0 of \d+ checked/ }));
   await fireEvent.press(view.getByRole('checkbox', { name: /white beans/ }));
   await fireEvent.press(view.getByRole('button', { name: 'Close checklist' }));
   await fireEvent.press(view.getByRole('radio', { name: 'Oven' }));
