@@ -19,3 +19,12 @@ jest.mock('expo-keep-awake', () => ({
   deactivateKeepAwake: jest.fn(async () => undefined),
   isAvailableAsync: jest.fn(async () => true),
 }));
+
+jest.mock('@expo/ui', () => {
+  const React = require('react');
+  const { View } = require('react-native');
+  return {
+    BottomSheet: ({ isPresented, children }) => isPresented ? React.createElement(View, { testID: 'filters-sheet' }, children) : null,
+    RNHostView: ({ children }) => React.createElement(View, null, children),
+  };
+});

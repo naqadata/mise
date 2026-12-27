@@ -3,6 +3,7 @@
   "version": "1.0.0",
   "main": "expo-router/entry",
   "dependencies": {
+    "@expo/ui": "~58.2.1",
     "@mise/core": "workspace:*",
     "@react-native-async-storage/async-storage": "2.2.0",
     "expo": "~58.1.5",
@@ -44,7 +45,9 @@
   },
   "jest": {
     "preset": "jest-expo",
-    "setupFilesAfterEnv": ["<rootDir>/testUtils/jestSetup.js"],
+    "setupFilesAfterEnv": [
+      "<rootDir>/testUtils/jestSetup.js"
+    ],
     "transformIgnorePatterns": [
       "node_modules/(?!(.pnpm|(jest-)?react-native|@react-native(-community)?|@react-native-async-storage|expo(nent)?|@expo(nent)?/.*|expo-router|standard-navigation|react-navigation|@react-navigation/.*))"
     ]

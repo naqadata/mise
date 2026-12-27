@@ -44,13 +44,17 @@ async function mockLibrary(page: Page, items = recipes) {
   return errors;
 }
 
+async function openFilters(page: Page) {
+  await page.getByRole('button', { name: /Filters & sort/ }).click();
+  return page.getByRole('dialog', { name: 'Filters & sort' });
+}
+
 test('grid and compact list render recipes and persist the chosen view', async ({ page }, testInfo) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   const errors = await mockLibrary(page);
   await page.goto('/');
   await expect(page.getByRole('button', { name: /Garden soup/ })).toBeVisible();
-  await expect(page.getByRole('button', { name: 'Dinner 3' })).toBeVisible();
-  await expect(page.getByRole('button', { name: 'Straße 2' })).toBeVisible();
+  await expect(page.getByRole('button', { name: /Filters & sort/ })).toContainText('0');
   await expect(page.getByRole('button', { name: /Quick beans/ })).toContainText('Dinner');
   await page.screenshot({ path: testInfo.outputPath('library-grid-desktop.png'), fullPage: true });
   await page.getByRole('button', { name: 'List', exact: true }).click();
@@ -65,15 +69,26 @@ test('grid and compact list render recipes and persist the chosen view', async (
   expect(errors).toEqual([]);
 });
 
-test('category shortcuts filter recipes and the categories page opens the same selection on mobile', async ({ page }, testInfo) => {
+test('mobile filter disclosure keeps search visible and exposes category controls in a bottom sheet', async ({ page }, testInfo) => {
   await page.setViewportSize({ width: 390, height: 844 });
   const errors = await mockLibrary(page);
   await page.goto('/');
-  await page.getByRole('button', { name: 'Dinner 3' }).click();
+  await expect(page.getByRole('searchbox', { name: 'Search your recipes' })).toBeVisible();
+  await expect(page.getByLabel('Category', { exact: true })).toHaveCount(0);
+  const dialog = await openFilters(page);
+  const box = await page.locator('.filters-dialog').boundingBox();
+  expect(box).not.toBeNull();
+  expect(box!.y).toBeGreaterThan(100);
+  expect(box!.y + box!.height).toBeGreaterThanOrEqual(840);
+  await page.screenshot({ path: testInfo.outputPath('library-filters-mobile-open.png'), fullPage: true });
+  await dialog.getByLabel('Category', { exact: true }).selectOption('dinner');
   await expect(page.getByRole('button', { name: /Garden soup/ })).toBeVisible();
   await expect(page.getByRole('button', { name: /Morning bread/ })).toHaveCount(0);
   await expect(page.getByRole('button', { name: /Quick beans/ })).toBeVisible();
   await expect(page.getByRole('button', { name: /Apple cake/ })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: /Filters & sort/ })).toContainText('1');
+  await dialog.getByRole('button', { name: /Show 3 recipes/ }).click();
+  await expect(page.getByRole('dialog')).toHaveCount(0);
   await page.getByRole('button', { name: 'List', exact: true }).click();
   const mobileLinkRects = await page.locator('.recipe-card-link').evaluateAll(links => links.map(link => ({ x: link.getBoundingClientRect().x, right: link.getBoundingClientRect().right, cardRight: link.closest('.recipe-card')!.getBoundingClientRect().right })));
   expect(Math.max(...mobileLinkRects.map(rect => rect.x)) - Math.min(...mobileLinkRects.map(rect => rect.x))).toBeLessThan(2);
@@ -84,11 +99,13 @@ test('category shortcuts filter recipes and the categories page opens the same s
   await page.getByRole('button', { name: /Breakfast 1 recipes/ }).click();
   await expect(page.getByRole('button', { name: /Morning bread/ })).toBeVisible();
   await expect(page.getByRole('button', { name: /Garden soup/ })).toHaveCount(0);
-  await page.getByRole('button', { name: 'Straße 2' }).click();
+  const reopened = await openFilters(page);
+  await reopened.getByLabel('Category', { exact: true }).selectOption('strasse');
   await expect(page.getByRole('button', { name: /Apple cake/ })).toBeVisible();
   await expect(page.getByRole('button', { name: /Berry cake/ })).toBeVisible();
   await expect(page.getByRole('button', { name: /Morning bread/ })).toHaveCount(0);
-  await page.screenshot({ path: testInfo.outputPath('library-category-mobile.png'), fullPage: true });
+  await page.screenshot({ path: testInfo.outputPath('library-filters-mobile-results.png'), fullPage: true });
+  await reopened.getByRole('button', { name: /Show 2 recipes/ }).click();
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
   expect(errors).toEqual([]);
 });
@@ -97,14 +114,64 @@ test('search filters combine normalized categories, tags and favorite IDs', asyn
   await page.addInitScript(() => localStorage.setItem('mise.favoriteIds', JSON.stringify(['soup'])));
   await mockLibrary(page);
   await page.goto('/');
-  await page.getByLabel('Category', { exact: true }).selectOption('dinner');
-  await page.getByLabel('Tag', { exact: true }).selectOption('weeknight');
-  await page.getByLabel('Favorites only').check();
   await page.getByRole('searchbox', { name: 'Search your recipes' }).fill('Garden');
+  const dialog = await openFilters(page);
+  await dialog.getByLabel('Category', { exact: true }).selectOption('dinner');
+  await dialog.getByLabel('Tag', { exact: true }).selectOption('weeknight');
+  await dialog.getByLabel('Favorites only').check();
   await expect(page.getByRole('button', { name: /Garden soup/ })).toBeVisible();
   await expect(page.getByRole('button', { name: /Bean stew/ })).toHaveCount(0);
   await expect(page.getByText('1 of 1 recipe')).toBeVisible();
-  await expect(page.getByRole('button', { name: 'All recipes 6' })).toBeVisible();
+});
+
+test('filter disclosure resets criteria without clearing search or view and supports Escape and outside dismissal', async ({ page }, testInfo) => {
+  await mockLibrary(page);
+  await page.route('**/api/recipes/search', async route => {
+    await page.waitForTimeout(350);
+    await route.fallback();
+  });
+  await page.goto('/');
+  await expect(page.getByRole('button', { name: /Garden soup/ })).toBeVisible();
+  const search = page.getByRole('searchbox', { name: 'Search your recipes' });
+  await search.fill('Garden');
+  await page.getByRole('button', { name: 'List', exact: true }).click();
+  const dialog = await openFilters(page);
+  await expect(dialog.getByRole('status')).toHaveText('Updating recipe count…');
+  await expect(dialog.getByRole('status')).toHaveText('1 recipe');
+  const box = await page.locator('.filters-dialog').boundingBox();
+  expect(box).not.toBeNull();
+  expect(box!.x).toBeGreaterThan(750);
+  await page.screenshot({ path: testInfo.outputPath('library-filters-desktop-open.png') });
+  await dialog.getByLabel('Category', { exact: true }).selectOption('dinner');
+  await dialog.getByLabel('Maximum total minutes').fill('30');
+  await expect(page.getByRole('button', { name: /Filters & sort/ })).toContainText('2');
+  await dialog.getByLabel('Sort recipes', { exact: true }).selectOption('time');
+  await dialog.getByRole('button', { name: 'Reset filters' }).click();
+  await expect(dialog.getByLabel('Category', { exact: true })).toHaveValue('');
+  await expect(dialog.getByLabel('Maximum total minutes')).toHaveValue('');
+  await expect(dialog.getByLabel('Sort recipes', { exact: true })).toHaveValue('relevance');
+  await expect(search).toHaveValue('Garden');
+  await expect(page.locator('.recipe-library')).toHaveClass(/recipe-library-list/);
+  await expect(page.getByRole('button', { name: /Filters & sort/ })).toContainText('0');
+  await dialog.getByLabel('Category', { exact: true }).selectOption('breakfast');
+  await expect(page.getByRole('heading', { name: 'No recipes match' })).toBeVisible();
+  await dialog.getByRole('button', { name: 'Reset filters' }).click();
+  await expect(page.getByRole('button', { name: /Garden soup/ })).toBeVisible();
+  await expect(search).toHaveValue('Garden');
+  await page.keyboard.press('Escape');
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  await expect(page.getByRole('button', { name: /Filters & sort/ })).toBeFocused();
+  const reopened = await openFilters(page);
+  await reopened.getByLabel('Tag', { exact: true }).selectOption('weeknight');
+  await page.locator('.filters-overlay').click({ position: { x: 12, y: 12 } });
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  const finalDialog = await openFilters(page);
+  await expect(finalDialog.getByLabel('Tag', { exact: true })).toHaveValue('weeknight');
+  await finalDialog.getByRole('button', { name: /Show 1 recipe/ }).click();
+  await page.locator('.sidebar').getByLabel('Theme').selectOption('dark');
+  const darkDialog = await openFilters(page);
+  await page.screenshot({ path: testInfo.outputPath('library-filters-desktop-dark.png') });
+  await darkDialog.getByRole('button', { name: /Show 1 recipe/ }).click();
 });
 
 test('favorites persist across library, detail, reload, and recent navigation', async ({ page }) => {
@@ -166,10 +233,14 @@ test('Favorites and Recently added use section criteria for every page with comb
     return route.fulfill({ json: { items: matches.slice(offset, offset + 100), categoryIdentities: Object.fromEntries(items.map(item => [item.id, 'dinner'])), total: matches.length, allTotal: items.length, categories: [{ identity: 'dinner', label: 'Dinner', count: items.length }], tags: [{ identity: 'weeknight', label: 'weeknight', count: items.length }] } });
   });
   await page.goto('/');
-  await page.getByLabel('Favorites only').check();
+  const filters = await openFilters(page);
+  await filters.getByLabel('Favorites only').check();
+  await filters.getByRole('button', { name: /Show 105 recipes/ }).click();
   await page.locator('.sidebar').getByRole('button', { name: 'Favorites' }).click();
-  await page.getByLabel('Category', { exact: true }).selectOption('dinner');
-  await page.getByLabel('Tag', { exact: true }).selectOption('weeknight');
+  const favoriteFilters = await openFilters(page);
+  await favoriteFilters.getByLabel('Category', { exact: true }).selectOption('dinner');
+  await favoriteFilters.getByLabel('Tag', { exact: true }).selectOption('weeknight');
+  await favoriteFilters.getByRole('button', { name: /Show 105 recipes/ }).click();
   await expect(page.getByText('100 of 105 recipes')).toBeVisible();
   await page.getByRole('button', { name: 'Load more recipes' }).click();
   await expect(page.getByText('105 of 105 recipes')).toBeVisible();
@@ -183,7 +254,11 @@ test('Favorites and Recently added use section criteria for every page with comb
   await recentRequest;
   await expect.poll(() => (requests.findLast(request => request.sort === 'added' && request.offset === 0) as Record<string, unknown> | undefined)?.favorites_only, { message: JSON.stringify(requests.slice(-5)) }).toBe(false);
   await expect(page.getByRole('button', { name: /Paged recipe 204/ })).toBeVisible();
-  await expect(page.getByLabel('Favorites only')).toHaveCount(0);
+  const recentFilters = await openFilters(page);
+  await expect(recentFilters.getByLabel('Favorites only', { exact: true })).toHaveCount(0);
+  await expect(recentFilters.getByLabel('Sort recipes', { exact: true })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: /Filters & sort/ })).toContainText('2');
+  await recentFilters.getByRole('button', { name: /Show 205 recipes/ }).click();
   expect((requests.at(-1) as Record<string, unknown>).sort).toBe('added');
   expect((requests.at(-1) as Record<string, unknown>).favorites_only, JSON.stringify(requests.slice(-5))).toBe(false);
   expect((requests.at(-1) as Record<string, unknown>).favorite_ids).toEqual([]);
@@ -278,7 +353,7 @@ test('browser back refreshes Recently added pages and restores scroll after dela
   expect(Math.abs(await page.evaluate(() => window.scrollY) - savedScroll)).toBeLessThan(300);
 });
 
-test('filter controls retain focus during refresh and support successive changes', async ({ page }) => {
+test('filters remain open through refresh and support successive changes', async ({ page }) => {
   await mockLibrary(page);
   await page.route('**/api/recipes/search', async route => {
     await page.waitForTimeout(350);
@@ -286,17 +361,20 @@ test('filter controls retain focus during refresh and support successive changes
   });
   await page.goto('/');
   await expect(page.getByRole('button', { name: /Garden soup/ })).toBeVisible();
-  const maxMinutes = page.getByLabel('Maximum total minutes');
+  const dialog = await openFilters(page);
+  const maxMinutes = dialog.getByLabel('Maximum total minutes');
   await maxMinutes.focus();
   await maxMinutes.fill('30');
   await expect(page.getByRole('status').filter({ hasText: 'Loading your recipes' })).toBeVisible();
+  await expect(dialog.getByRole('status')).toHaveText('Updating recipe count…');
+  await expect(dialog.getByRole('button', { name: 'Updating…' })).toBeDisabled();
   await expect(maxMinutes).toBeFocused();
   await maxMinutes.fill('45');
   await expect(maxMinutes).toBeFocused();
-  await page.getByLabel('Sort recipes', { exact: true }).selectOption('time');
-  await page.getByLabel('Category', { exact: true }).selectOption('dinner');
+  await dialog.getByLabel('Sort recipes', { exact: true }).selectOption('time');
+  await dialog.getByLabel('Category', { exact: true }).selectOption('dinner');
   await expect(page.getByRole('button', { name: /Garden soup/ })).toBeVisible();
-  await expect(page.getByLabel('Maximum total minutes')).toHaveValue('45');
+  await expect(dialog.getByLabel('Maximum total minutes')).toHaveValue('45');
 });
 
 test('a stale Load more response cannot append results after search criteria change', async ({ page }) => {
@@ -386,4 +464,7 @@ test('library distinguishes first-run, no-match, loading, and API failure states
   await page.route('**/api/recipes/search', route => route.fulfill({ status: 503, json: { detail: 'unavailable' } }));
   await page.reload();
   await expect(page.getByRole('alert')).toContainText('could not be loaded');
+  const errorDialog = await openFilters(page);
+  await expect(errorDialog.getByRole('status')).toHaveText('Recipe count unavailable');
+  await expect(errorDialog.getByRole('button', { name: 'Results unavailable' })).toBeDisabled();
 });

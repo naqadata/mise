@@ -1,7 +1,9 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
+import { BottomSheet, RNHostView } from '@expo/ui';
 import { useFocusEffect, router } from 'expo-router';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, TextInput, View, type ScrollViewInstance } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { AppState, Page } from '../../components/AppState';
 import { useCookbookCache } from '../../cookbook/CookbookCacheProvider';
 import { useFavorites } from '../../cookbook/FavoritesProvider';
@@ -44,6 +46,7 @@ function FilterChips({ label, items, selected, onSelect }: { label: string; item
 
 export default function LibraryScreen() {
   const { colors } = useSettings();
+  const insets = useSafeAreaInsets();
   const favorites = useFavorites();
   const cookbookCache = useCookbookCache();
   const [section, setSection] = useState<LibrarySection>('all');
@@ -54,6 +57,7 @@ export default function LibraryScreen() {
   const [maxMinutes, setMaxMinutes] = useState('');
   const [sort, setSort] = useState<SortOrder>('relevance');
   const [favoritesOnly, setFavoritesOnly] = useState(false);
+  const [filtersOpen, setFiltersOpen] = useState(false);
   const [view, setView] = useState<LibraryView>('grid');
   const [result, setResult] = useState<RecipeSearchResult | null>(null);
   const [recipes, setRecipes] = useState<RecipeRecord[]>([]);
@@ -117,6 +121,7 @@ export default function LibraryScreen() {
   }, []));
 
   const favoriteIds = useMemo(() => favorites.favoriteIds, [favoriteIdsKey]);
+  const activeFilterCount = Number(Boolean(category)) + Number(Boolean(tag)) + Number(Boolean(maxMinutes)) + Number(section === 'all' && favoritesOnly);
   useEffect(() => {
     const generation = ++searchGeneration.current;
     pageRequest.current?.abort();
@@ -246,6 +251,16 @@ export default function LibraryScreen() {
     : query || category || tag || maxMinutes
       ? 'Try clearing a search or filter to see more recipes.'
       : 'Recipes saved in your private cookbook will appear here.';
+  const resultsPending = loading || query.trim() !== debouncedQuery;
+  const resultCountLabel = resultsPending ? 'Updating recipe count…' : error || (section === 'favorites' && favorites.loadError) ? 'Recipe count unavailable' : `${result?.total ?? 0} ${(result?.total ?? 0) === 1 ? 'recipe' : 'recipes'}`;
+
+  const resetFilters = () => {
+    setCategory('');
+    setTag('');
+    setMaxMinutes('');
+    setFavoritesOnly(false);
+    setSort('relevance');
+  };
 
   return (
     <Page title="Cookbook" description="Your recipes, ready for the kitchen." scrollViewRef={scrollViewRef} onScroll={(event) => { scrollOffset.current = event.nativeEvent.contentOffset.y; }}>
@@ -266,26 +281,50 @@ export default function LibraryScreen() {
         ))}
       </View>
 
-      <View style={[styles.searchBox, { backgroundColor: colors.surface, borderColor: colors.divider }]}>
-        <Text style={[styles.filterLabel, { color: colors.ink }]}>Search your recipes</Text>
-        <TextInput
-          accessibilityLabel="Search your recipes"
-          placeholder="Search recipes…"
-          placeholderTextColor={colors.muted}
-          value={query}
-          onChangeText={setQuery}
-          returnKeyType="search"
-          style={[styles.searchInput, { color: colors.ink, borderColor: colors.divider, backgroundColor: colors.page }]}
-        />
+      <View style={styles.searchToolbar}>
+        <View style={[styles.searchBox, { backgroundColor: colors.surface, borderColor: colors.divider }]}>
+          <Text style={[styles.filterLabel, { color: colors.ink }]}>Search your recipes</Text>
+          <TextInput
+            accessibilityLabel="Search your recipes"
+            placeholder="Search recipes…"
+            placeholderTextColor={colors.muted}
+            value={query}
+            onChangeText={setQuery}
+            returnKeyType="search"
+            style={[styles.searchInput, { color: colors.ink, borderColor: colors.divider, backgroundColor: colors.page }]}
+          />
+        </View>
+        <Pressable accessibilityRole="button" accessibilityState={{ expanded: filtersOpen }} accessibilityLabel={`Filters and sort, ${activeFilterCount} active filters`} onPress={() => setFiltersOpen(true)} style={[styles.filtersButton, { backgroundColor: colors.action }]}>
+          <Text style={{ color: colors.onAction, fontWeight: '700', fontSize: 14 }}>Filters & sort{activeFilterCount ? ` · ${activeFilterCount}` : ''}</Text>
+        </Pressable>
       </View>
 
-      <FilterChips label="Category" selected={category} onSelect={setCategory} items={[{ value: '', label: 'All categories' }, ...categoryOptions.map((item) => ({ value: item.identity, label: `${item.label} (${item.count})` }))]} />
-      {tagOptions.length > 0 && <FilterChips label="Tag" selected={tag} onSelect={setTag} items={[{ value: '', label: 'All tags' }, ...tagOptions.map((item) => ({ value: item.identity, label: `${item.label} (${item.count})` }))]} />}
-      <FilterChips label="Total time" selected={maxMinutes} onSelect={setMaxMinutes} items={[{ value: '', label: 'Any time' }, { value: '30', label: '≤ 30 min' }, { value: '60', label: '≤ 60 min' }, { value: '120', label: '≤ 2 hr' }]} />
-      {section !== 'recent' && <FilterChips label="Sort by" selected={sort} onSelect={(value) => setSort(value as SortOrder)} items={sortOptions} />}
-      {section === 'all' && <Pressable accessibilityRole="checkbox" accessibilityState={{ checked: favoritesOnly }} onPress={() => setFavoritesOnly((value) => !value)} style={styles.favoriteFilter}>
-        <Text style={{ color: colors.action, fontSize: 14, fontWeight: '600' }}>{favoritesOnly ? '☑' : '□'} Favorites only</Text>
-      </Pressable>}
+      <BottomSheet isPresented={filtersOpen} onDismiss={() => setFiltersOpen(false)} snapPoints={['half', 'full']} contentPadding={0}>
+        <RNHostView>
+          <View accessibilityViewIsModal style={[styles.filtersSheetWrapper, { backgroundColor: colors.surface, paddingBottom: Math.max(insets.bottom, 12) }]}>
+              <View style={styles.filtersHeader}>
+                <Text accessibilityRole="header" style={[styles.filtersTitle, { color: colors.ink }]}>Filters & sort</Text>
+                <Pressable accessibilityRole="button" accessibilityLabel="Close filters and sort" onPress={() => setFiltersOpen(false)} style={[styles.filtersClose, { borderColor: colors.divider }]}><Text style={{ color: colors.ink, fontSize: 24 }}>×</Text></Pressable>
+              </View>
+              <ScrollView style={styles.filtersScroll} contentContainerStyle={styles.filtersContent} keyboardShouldPersistTaps="handled">
+                <FilterChips label="Category" selected={category} onSelect={setCategory} items={[{ value: '', label: 'All categories' }, ...categoryOptions.map((item) => ({ value: item.identity, label: `${item.label} (${item.count})` }))]} />
+                {tagOptions.length > 0 && <FilterChips label="Tag" selected={tag} onSelect={setTag} items={[{ value: '', label: 'All tags' }, ...tagOptions.map((item) => ({ value: item.identity, label: `${item.label} (${item.count})` }))]} />}
+                <FilterChips label="Total time" selected={maxMinutes} onSelect={setMaxMinutes} items={[{ value: '', label: 'Any time' }, { value: '30', label: '≤ 30 min' }, { value: '60', label: '≤ 60 min' }, { value: '120', label: '≤ 2 hr' }]} />
+                {section !== 'recent' && <FilterChips label="Sort by" selected={sort} onSelect={(value) => setSort(value as SortOrder)} items={sortOptions} />}
+                {section === 'all' && <Pressable accessibilityRole="checkbox" accessibilityState={{ checked: favoritesOnly }} onPress={() => setFavoritesOnly((value) => !value)} style={styles.favoriteFilter}>
+                  <Text style={{ color: colors.action, fontSize: 14, fontWeight: '600' }}>{favoritesOnly ? '☑' : '□'} Favorites only</Text>
+                </Pressable>}
+              </ScrollView>
+              <View style={[styles.filtersFooter, { borderTopColor: colors.divider }]}>
+                <Pressable accessibilityRole="button" onPress={resetFilters} style={[styles.resetButton, { borderColor: colors.divider }]}><Text style={{ color: colors.action, fontWeight: '600' }}>Reset filters</Text></Pressable>
+                <Text accessibilityLiveRegion="polite" style={[styles.filtersCount, { color: colors.muted }]}>{resultCountLabel}</Text>
+                <Pressable accessibilityRole="button" accessibilityLabel={resultsPending || error ? resultCountLabel : `Show ${result?.total ?? 0} recipes`} disabled={resultsPending || Boolean(error) || (section === 'favorites' && Boolean(favorites.loadError))} onPress={() => setFiltersOpen(false)} style={[styles.showResults, { backgroundColor: colors.action, opacity: resultsPending || Boolean(error) ? 0.65 : 1 }]}>
+                  <Text style={{ color: colors.onAction, fontWeight: '700' }}>{resultsPending ? 'Updating…' : error || (section === 'favorites' && favorites.loadError) ? 'Results unavailable' : `Show ${result?.total ?? 0} ${(result?.total ?? 0) === 1 ? 'recipe' : 'recipes'}`}</Text>
+                </Pressable>
+              </View>
+          </View>
+        </RNHostView>
+      </BottomSheet>
 
       {(favorites.loadError || favorites.saveError) && <AppState
         kind="error"
@@ -296,7 +335,7 @@ export default function LibraryScreen() {
       />}
 
       <View style={styles.resultsHeading}>
-        <Text style={[styles.resultCount, { color: colors.muted }]}>{result ? `${result.total} ${result.total === 1 ? 'recipe' : 'recipes'}` : ''}</Text>
+        <Text style={[styles.resultCount, { color: colors.muted }]}>{loading ? 'Updating recipes…' : result ? `${result.total} ${result.total === 1 ? 'recipe' : 'recipes'}` : ''}</Text>
         <View style={styles.viewChoices}>
           <Chip label="Grid" selected={view === 'grid'} onPress={() => changeView('grid')} />
           <Chip label="List" selected={view === 'list'} onPress={() => changeView('list')} />
@@ -332,8 +371,20 @@ const styles = StyleSheet.create({
   connectionText: { fontSize: 13 },
   sections: { flexDirection: 'row', flexWrap: 'wrap', borderBottomWidth: 1, borderBottomColor: '#d5d5cd' },
   sectionButton: { minHeight: 46, justifyContent: 'center', paddingHorizontal: 10, borderBottomWidth: 3 },
-  searchBox: { borderWidth: 1, borderRadius: 12, padding: 12, gap: 8 },
+  searchToolbar: { flexDirection: 'row', alignItems: 'stretch', gap: 8 },
+  searchBox: { flex: 1, minWidth: 0, justifyContent: 'center', borderWidth: 1, borderRadius: 12, paddingHorizontal: 8 },
   searchInput: { minHeight: 46, borderWidth: 1, borderRadius: 9, paddingHorizontal: 12, fontSize: 16 },
+  filtersButton: { minHeight: 54, alignItems: 'center', justifyContent: 'center', borderRadius: 10, paddingHorizontal: 12 },
+  filtersSheetWrapper: { flex: 1, width: '100%', borderTopLeftRadius: 18, borderTopRightRadius: 18, paddingHorizontal: 20, paddingTop: 18, gap: 14 },
+  filtersHeader: { minHeight: 46, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 12 },
+  filtersTitle: { fontSize: 24, fontWeight: '700' },
+  filtersClose: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center', borderWidth: 1, borderRadius: 10 },
+  filtersScroll: { flex: 1 },
+  filtersContent: { gap: 18, paddingBottom: 12 },
+  filtersFooter: { gap: 8, borderTopWidth: 1, paddingTop: 12, paddingBottom: 10 },
+  resetButton: { minHeight: 44, alignSelf: 'flex-start', justifyContent: 'center', borderWidth: 1, borderRadius: 9, paddingHorizontal: 14 },
+  filtersCount: { fontSize: 13 },
+  showResults: { minHeight: 48, alignItems: 'center', justifyContent: 'center', borderRadius: 10, paddingHorizontal: 16 },
   filterGroup: { gap: 8 },
   filterLabel: { fontSize: 14, fontWeight: '700' },
   chips: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },

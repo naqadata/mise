@@ -11,7 +11,7 @@ type Health = { status: string; service: string };
 type ConnectionState = 'checking' | 'online' | 'offline';
 type Section = 'cookbook' | 'favorites' | 'recent' | 'categories' | 'settings' | 'detail' | 'editor';
 type RecipeItem = { id: string; payload: { recipe: { title: string; description?: string; category?: string } } };
-type RecipeList = { items: RecipeItem[]; categoryIdentities: Record<string, string>; total: number; allTotal: number; categories: Category[]; tags: Category[] };
+type RecipeList = { items: RecipeItem[]; categoryIdentities: Record<string, string>; total: number; categories: Category[]; tags: Category[] };
 type Category = { identity: string; label: string; count: number };
 type LibraryView = 'grid' | 'list';
 type SortOrder = 'relevance' | 'name' | 'added' | 'modified' | 'time';
@@ -49,12 +49,14 @@ function App() {
   const [categories, setCategories] = useState<Category[]>([]);
   const [tags, setTags] = useState<Category[]>([]);
   const [total, setTotal] = useState(0);
-  const [allTotal, setAllTotal] = useState(0);
   const [recipesLoading, setRecipesLoading] = useState(true);
   const [preserveResultsWhileLoading, setPreserveResultsWhileLoading] = useState(false);
   const [loadingMore, setLoadingMore] = useState(false);
   const [recipesError, setRecipesError] = useState('');
   const [favoriteError, setFavoriteError] = useState('');
+  const [filtersOpen, setFiltersOpen] = useState(false);
+  const filtersTriggerRef = useRef<HTMLButtonElement>(null);
+  const filtersDialogRef = useRef<HTMLElement>(null);
   const returnSnapshot = useRef<LibrarySnapshot | null>(null);
   const pendingScrollRestore = useRef<number | null>(null);
   const returnPageCount = useRef(1);
@@ -62,6 +64,48 @@ function App() {
   const consumedReturnRefresh = useRef(0);
   const requestGeneration = useRef(0);
   const loadMoreSequence = useRef(0);
+  const activeFilterCount = Number(Boolean(selectedCategory)) + Number(Boolean(selectedTag)) + Number(Boolean(maxMinutes)) + Number(section === 'cookbook' && favoritesOnly);
+  const resultsPending = recipesLoading || query !== debouncedQuery;
+
+  useLayoutEffect(() => {
+    if (!filtersOpen) return;
+    const dialog = filtersDialogRef.current;
+    const previousOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    dialog?.querySelector<HTMLButtonElement>('[data-filter-close]')?.focus();
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        setFiltersOpen(false);
+        filtersTriggerRef.current?.focus();
+      }
+      if (event.key !== 'Tab' || !dialog) return;
+      const focusable = Array.from(dialog.querySelectorAll<HTMLElement>('button:not(:disabled), input:not(:disabled), select:not(:disabled), [tabindex]:not([tabindex="-1"])'));
+      if (!focusable.length) return;
+      const first = focusable[0];
+      const last = focusable[focusable.length - 1];
+      if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last.focus(); }
+      else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first.focus(); }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.body.style.overflow = previousOverflow;
+      window.removeEventListener('keydown', onKeyDown);
+    };
+  }, [filtersOpen]);
+
+  function closeFilters() {
+    setFiltersOpen(false);
+    requestAnimationFrame(() => filtersTriggerRef.current?.focus());
+  }
+
+  function resetFilters() {
+    setSelectedCategory('');
+    setSelectedTag('');
+    setMaxMinutes('');
+    setFavoritesOnly(false);
+    setSort('relevance');
+  }
 
   function changeLibraryView(value: LibraryView) {
     setLibraryView(value);
@@ -166,7 +210,7 @@ function App() {
         }
         if (generation !== requestGeneration.current) return;
         setRecipes(items); setCategoryIdentities(identities);
-        setCategories(first.categories || []); setTags(first.tags || []); setTotal(first.total || 0); setAllTotal(first.allTotal ?? first.total ?? 0);
+        setCategories(first.categories || []); setTags(first.tags || []); setTotal(first.total || 0);
       } catch (error) {
         if (generation === requestGeneration.current) {
           setRecipesError(error instanceof Error ? error.message : 'Your recipes could not be loaded.');
@@ -286,22 +330,33 @@ function App() {
         </div>
         {section === 'editor' ? <RecipeEditor id={new URLSearchParams(location.search).get('editor') === 'new' ? undefined : new URLSearchParams(location.search).get('editor') || undefined} duplicateId={new URLSearchParams(location.search).get('duplicate') || undefined} onCancel={cancelEditor} onSaved={editorSaved} /> : section === 'detail' ? <RecipeDetail id={new URLSearchParams(location.search).get('recipe') || ''} favorite={favoriteIds.includes(new URLSearchParams(location.search).get('recipe') || '')} favoriteError={favoriteError} onToggleFavorite={() => toggleFavorite(new URLSearchParams(location.search).get('recipe') || '')} onBack={editorCancel} onEdit={() => openEditor(new URLSearchParams(location.search).get('recipe') || undefined)} onDuplicate={() => duplicateRecipe(new URLSearchParams(location.search).get('recipe') || '')} /> : ['cookbook', 'favorites', 'recent'].includes(section) ? <>
           {favoriteError && <p role="alert">{favoriteError}</p>}
-          <Field className="search-field" id="recipe-search" label="Search your recipes" type="search"
-            placeholder="Search recipes…" value={query} onChange={event => setQuery(event.target.value)} />
-          <div className="search-filters" aria-label="Filter and sort recipes">
-            <label>Category<select aria-label="Category" value={selectedCategory} onChange={event => setSelectedCategory(event.target.value)}><option value="">All categories</option>{categories.map(category => <option key={category.identity} value={category.identity}>{category.label} ({category.count})</option>)}</select></label>
-            <label>Tag<select aria-label="Tag" value={selectedTag} onChange={event => setSelectedTag(event.target.value)}><option value="">All tags</option>{tags.map(tag => <option key={tag.identity} value={tag.identity}>{tag.label} ({tag.count})</option>)}</select></label>
-            <label>Max minutes<input aria-label="Maximum total minutes" type="number" min="0" max="525600" value={maxMinutes} onChange={event => setMaxMinutes(event.target.value)} placeholder="Any" /></label>
-            {section !== 'recent' && <label>Sort by<select aria-label="Sort recipes" value={sort} onChange={event => setSort(event.target.value as SortOrder)}><option value="relevance">Best match</option><option value="name">Name</option><option value="added">Recently added</option><option value="modified">Recently modified</option><option value="time">Total time</option></select></label>}
-            {section === 'favorites' ? <label className="favorites-filter"><input type="checkbox" checked disabled />Favorites only</label> : section !== 'recent' && <label className="favorites-filter"><input type="checkbox" checked={favoritesOnly} onChange={event => setFavoritesOnly(event.target.checked)} />Favorites only</label>}
+          <div className="library-search-toolbar">
+            <Field className="search-field" id="recipe-search" label="Search your recipes" type="search"
+              placeholder="Search recipes…" value={query} onChange={event => setQuery(event.target.value)} />
+            <button ref={filtersTriggerRef} type="button" className="filters-trigger" aria-expanded={filtersOpen} aria-controls="library-filters-dialog" onClick={() => setFiltersOpen(true)}>
+              Filters &amp; sort <span className={activeFilterCount ? 'filter-count active' : 'filter-count'} aria-label={`${activeFilterCount} active filters`}>{activeFilterCount}</span>
+            </button>
           </div>
-          {categories.length > 0 && <nav className="category-shortcuts" aria-label="Browse by category">
-            <button className={!selectedCategory ? 'category-shortcut selected' : 'category-shortcut'} aria-pressed={!selectedCategory} onClick={() => setSelectedCategory('')}>All recipes <span>{allTotal}</span></button>
-            {categories.map(category => <button key={category.identity} className={selectedCategory === category.identity ? 'category-shortcut selected' : 'category-shortcut'} aria-pressed={selectedCategory === category.identity} onClick={() => setSelectedCategory(category.identity)}>{category.label}<span>{category.count}</span></button>)}
-          </nav>}
+          {filtersOpen && <div className="filters-overlay" onMouseDown={event => { if (event.target === event.currentTarget) closeFilters(); }}>
+            <section ref={filtersDialogRef} id="library-filters-dialog" className="filters-dialog" role="dialog" aria-modal="true" aria-labelledby="filters-heading">
+              <header className="filters-header"><h2 id="filters-heading">Filters &amp; sort</h2><button type="button" className="filters-close" data-filter-close aria-label="Close filters and sort" onClick={closeFilters}>×</button></header>
+              <div className="search-filters" aria-label="Filter and sort recipes">
+                <label>Category<select aria-label="Category" value={selectedCategory} onChange={event => setSelectedCategory(event.target.value)}><option value="">All categories</option>{categories.map(category => <option key={category.identity} value={category.identity}>{category.label} ({category.count})</option>)}</select></label>
+                <label>Tag<select aria-label="Tag" value={selectedTag} onChange={event => setSelectedTag(event.target.value)}><option value="">All tags</option>{tags.map(tag => <option key={tag.identity} value={tag.identity}>{tag.label} ({tag.count})</option>)}</select></label>
+                <label>Max minutes<input aria-label="Maximum total minutes" type="number" min="0" max="525600" value={maxMinutes} onChange={event => setMaxMinutes(event.target.value)} placeholder="Any" /></label>
+                {section !== 'recent' && <label>Sort by<select aria-label="Sort recipes" value={sort} onChange={event => setSort(event.target.value as SortOrder)}><option value="relevance">Best match</option><option value="name">Name</option><option value="added">Recently added</option><option value="modified">Recently modified</option><option value="time">Total time</option></select></label>}
+                {section === 'cookbook' && <label className="favorites-filter"><input type="checkbox" checked={favoritesOnly} onChange={event => setFavoritesOnly(event.target.checked)} />Favorites only</label>}
+              </div>
+              <div className="filters-footer">
+                <button type="button" className="secondary filters-reset" onClick={resetFilters}>Reset filters</button>
+                <p className="filters-result-count" role="status" aria-live="polite">{resultsPending ? 'Updating recipe count…' : recipesError ? 'Recipe count unavailable' : `${total} ${total === 1 ? 'recipe' : 'recipes'}`}</p>
+                <button type="button" className="filters-show" disabled={resultsPending || Boolean(recipesError)} onClick={closeFilters}>{resultsPending ? 'Updating…' : recipesError ? 'Results unavailable' : `Show ${total} ${total === 1 ? 'recipe' : 'recipes'}`}</button>
+              </div>
+            </section>
+          </div>}
           <section className="library-results" aria-live="polite">
           {recipesLoading && !preserveResultsWhileLoading ? <p className="empty-state" role="status">Loading your recipes…</p> : recipesError ? <p className="empty-state" role="alert">{recipesError}</p> : <>
-            <div className="library-toolbar"><p className="library-count">{visibleRecipes.length} of {total} {total === 1 ? 'recipe' : 'recipes'}</p><div className="view-switch" role="group" aria-label="Recipe layout">
+            <div className="library-toolbar"><p className="library-count" role="status" aria-live="polite">{recipesLoading ? 'Updating recipes…' : `${visibleRecipes.length} of ${total} ${total === 1 ? 'recipe' : 'recipes'}`}</p><div className="view-switch" role="group" aria-label="Recipe layout">
               <button aria-pressed={libraryView === 'grid'} onClick={() => changeLibraryView('grid')}>Grid</button>
               <button aria-pressed={libraryView === 'list'} onClick={() => changeLibraryView('list')}>List</button>
             </div></div>
