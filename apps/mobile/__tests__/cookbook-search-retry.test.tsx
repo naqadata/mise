@@ -23,8 +23,10 @@ it('shows an honest empty state and retries a failed search', async () => {
   const view = await renderRouter(miseRoutes, { initialUrl: '/' });
   await view.findByText('Skillet beans');
   jest.mocked(searchRecipes).mockRejectedValueOnce(new Error('Could not reach the cookbook service.'));
+  await fireEvent.press(view.getByRole('button', { name: /Filters and sort/ }));
   await fireEvent.press(view.getByRole('button', { name: 'Dinner (1)' }));
   await view.findByText('Could not reach the cookbook service.');
+  await fireEvent.press(view.getByRole('button', { name: /Close filters and sort/ }));
   jest.mocked(searchRecipes).mockResolvedValue(syntheticSearchResult);
   await fireEvent.press(view.getByRole('button', { name: 'Try again' }));
   await view.findByText('Skillet beans');
