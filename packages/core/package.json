@@ -5,6 +5,7 @@
   "type": "module",
   "exports": {
     "./quantity": "./src/quantityDisplay.ts",
-    "./recipe-projection": "./src/recipeProjection.ts"
+    "./recipe-projection": "./src/recipeProjection.ts",
+    "./kitchen-timers": "./src/kitchenTimers.ts"
   }
 }

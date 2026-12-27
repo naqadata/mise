@@ -12,6 +12,7 @@
     },
     "android": {
       "package": "com.naqadata.mise",
+      "permissions": ["SCHEDULE_EXACT_ALARM"],
       "adaptiveIcon": {
         "backgroundColor": "#E6F4FE",
         "foregroundImage": "./assets/android-icon-foreground.png",
