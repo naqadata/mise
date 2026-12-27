@@ -5,7 +5,8 @@ import { router, useLocalSearchParams } from 'expo-router';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Alert, Modal, Pressable, ScrollView, StyleSheet, Text, TextInput, View, type ScrollViewInstance } from 'react-native';
 import { AppState, Page } from '../../components/AppState';
-import { getRecipe, type Recipe, type RecipeStep } from '../../cookbook/cookbookApi';
+import { type Recipe, type RecipeRecord, type RecipeStep } from '../../cookbook/cookbookApi';
+import { getRecipeWithOfflineFallback } from '../../cookbook/offlineCookbookRepository';
 import { loadCookSession, methodKey, parseMethodState, saveCookSession, type CookSession, type MethodState } from '../../cooking/cookSession';
 import { useSettings } from '../../settings/SettingsProvider';
 import { useKitchenTimers } from '../../timers/KitchenTimersProvider';
@@ -24,7 +25,7 @@ export default function SessionDestination() {
   const [keepAwakeEnabled, setKeepAwakeEnabled] = useState(false);
   const [timerError, setTimerError] = useState('');
   const keepAwake = useCookKeepAwake(keepAwakeEnabled);
-  const [record, setRecord] = useState<Awaited<ReturnType<typeof getRecipe>> | null>(null);
+  const [record, setRecord] = useState<RecipeRecord | null>(null);
   const [session, setSession] = useState<CookSession | null>(null);
   const [methodState, setMethodState] = useState<MethodState | null>(null);
   const [methodNotice, setMethodNotice] = useState('');
@@ -51,7 +52,7 @@ export default function SessionDestination() {
     setStorageReadable(false); setStorageAvailable(true);
     void (async () => {
       try {
-        const loaded = await getRecipe(id, controller.signal);
+        const loaded = await getRecipeWithOfflineFallback(id, controller.signal);
         const rawRecipe = loaded.payload.recipe;
         const methods = recipeMethods(rawRecipe as RecipeWithMethods);
         const fallbackMethodId = rawRecipe.defaultMethodId || methods[0]?.id || '';

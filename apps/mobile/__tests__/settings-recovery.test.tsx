@@ -3,6 +3,7 @@ import { cleanup, fireEvent, renderRouter } from 'expo-router/testing-library';
 import { Stack } from 'expo-router';
 import SettingsScreen from '../src/app/(tabs)/settings';
 import { SettingsProvider } from '../src/settings/SettingsProvider';
+import { CookbookCacheProvider } from '../src/cookbook/CookbookCacheProvider';
 import { settingsKeys } from '../src/settings/settingsModel';
 
 jest.mock('@react-native-async-storage/async-storage', () => require('@react-native-async-storage/async-storage/jest/async-storage-mock'));
@@ -13,12 +14,20 @@ afterEach(async () => {
 });
 
 function SettingsTestLayout() {
-  return <SettingsProvider><Stack screenOptions={{ headerShown: false }} /></SettingsProvider>;
+  return <SettingsProvider><CookbookCacheProvider autoRefresh={false}><Stack screenOptions={{ headerShown: false }} /></CookbookCacheProvider></SettingsProvider>;
 }
 
 it('preserves a failed local choice and stays on Settings while load recovery runs', async () => {
   await AsyncStorage.setItem(settingsKeys.theme, 'light');
-  jest.spyOn(AsyncStorage, 'getItem').mockRejectedValueOnce(new Error('storage unavailable'));
+  const storageMock = AsyncStorage as typeof AsyncStorage & { __INTERNAL_MOCK_STORAGE__: Record<string, string> };
+  let failThemeRead = true;
+  jest.spyOn(AsyncStorage, 'getItem').mockImplementation(async (key) => {
+    if (key === settingsKeys.theme && failThemeRead) {
+      failThemeRead = false;
+      throw new Error('storage unavailable');
+    }
+    return storageMock.__INTERNAL_MOCK_STORAGE__[key] ?? null;
+  });
   jest.spyOn(AsyncStorage, 'setItem').mockRejectedValueOnce(new Error('storage unavailable'));
 
   const view = await renderRouter({ _layout: SettingsTestLayout, settings: SettingsScreen }, { initialUrl: '/settings' });
