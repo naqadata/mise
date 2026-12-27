@@ -42,10 +42,11 @@ export function AppState({
   );
 }
 
-export function Page({ title, description, children, scrollViewRef, onScroll, onScrollEndDrag, onMomentumScrollEnd, stickyHeader }: {
+export function Page({ title, description, children, header, scrollViewRef, onScroll, onScrollEndDrag, onMomentumScrollEnd, stickyHeader }: {
   title: string;
   description: string;
   children: React.ReactNode;
+  header?: React.ReactNode;
   scrollViewRef?: React.RefObject<ScrollViewInstance | null>;
   onScroll?: (event: NativeSyntheticEvent<NativeScrollEvent>) => void;
   onScrollEndDrag?: (event: NativeSyntheticEvent<NativeScrollEvent>) => void;
@@ -55,6 +56,7 @@ export function Page({ title, description, children, scrollViewRef, onScroll, on
   const { colors } = useSettings();
   return (
     <SafeAreaView edges={['top']} style={[styles.page, { backgroundColor: colors.page }]}>
+      {header && <View style={styles.pageHeader}>{header}</View>}
       <ScrollView ref={scrollViewRef} onScroll={onScroll} onScrollEndDrag={onScrollEndDrag} onMomentumScrollEnd={onMomentumScrollEnd} scrollEventThrottle={onScroll ? 16 : undefined} stickyHeaderIndices={stickyHeader ? [2] : undefined} testID={scrollViewRef ? 'page-scroll-view' : undefined} contentContainerStyle={styles.content}>
         <Text accessibilityRole="header" style={[styles.pageTitle, { color: colors.ink }]}>{title}</Text>
         <Text style={[styles.pageDescription, { color: colors.muted }]}>{description}</Text>
@@ -105,6 +107,7 @@ export function ChoiceGroup<T extends string>({
 
 const styles = StyleSheet.create({
   page: { flex: 1 },
+  pageHeader: { paddingHorizontal: 24, paddingTop: 6 },
   content: { paddingHorizontal: 24, paddingTop: 28, paddingBottom: 36, gap: 18 },
   pageTitle: { fontFamily: 'serif', fontSize: 30, fontWeight: '700' },
   pageDescription: { fontSize: 16, marginTop: -10 },

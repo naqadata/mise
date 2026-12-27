@@ -78,20 +78,20 @@ test('desktop cook mode keeps grouped checklist beside scrollable steps and sepa
   await expect(fifthStep).toHaveAttribute('aria-current', 'step');
   await expect(checklist.getByRole('checkbox', { name: /flour/ })).not.toBeChecked();
   await checklist.getByRole('checkbox', { name: /flour/ }).check();
-  await mode.getByRole('button', { name: 'Next' }).click();
+  await mode.getByRole('button', { name: 'Next step' }).click();
   const sixthStep = mode.getByRole('button', { name: /Synthetic step 6/ });
   await expect(sixthStep).toHaveAttribute('aria-current', 'step');
   await expect(sixthStep).toBeInViewport();
   await expect(checklist.getByRole('checkbox', { name: /flour/ })).toBeChecked();
   await checklist.getByRole('checkbox', { name: /flour/ }).uncheck();
   await expect(checklist.getByRole('checkbox', { name: /flour/ })).not.toBeChecked();
-  await mode.getByRole('button', { name: 'Previous' }).click();
+  await mode.getByRole('button', { name: 'Previous step' }).click();
   await expect(fifthStep).toHaveAttribute('aria-current', 'step');
   await expect(fifthStep).toBeInViewport();
 
   await page.evaluate(() => window.scrollTo(0, document.body.scrollHeight));
   await expect(fifthStep).toHaveAttribute('aria-current', 'step');
-  const returnButton = mode.getByRole('button', { name: 'Return to current step' });
+  const returnButton = mode.getByRole('button', { name: /Return to active step 5 of 20/ });
   await expect(returnButton).toBeEnabled();
   await returnButton.click();
   await expect(fifthStep).toBeInViewport();
@@ -259,6 +259,7 @@ test('screen wake lock reports unsupported and denied browser states clearly', a
 test('short landscape cook mode keeps wake and timer controls clear of floating actions', async ({ page }, testInfo) => {
   await page.setViewportSize({ width: 844, height: 390 });
   await openCookMode(page);
+  await page.getByRole('button', { name: 'Session settings' }).click();
   await expect(page.getByRole('button', { name: 'Keep screen awake' })).toBeVisible();
   await expect(page.locator('.global-timer-trigger')).toBeHidden();
   await expect(page.locator('.timer-nav-link')).toBeVisible();
@@ -266,6 +267,55 @@ test('short landscape cook mode keeps wake and timer controls clear of floating 
   const overflow = await page.evaluate(() => Array.from(document.querySelectorAll('*')).filter(element => { const bounds = element.getBoundingClientRect(); return bounds.left < -1 || bounds.right > innerWidth + 1; }).map(element => { const bounds = element.getBoundingClientRect(); return `${element.tagName.toLowerCase()}.${String(element.className).replaceAll(' ', '.')}[${element.textContent?.trim().slice(0, 30)}] ${Math.round(bounds.left)}..${Math.round(bounds.right)} parent=${element.parentElement?.className}`; }));
   expect(overflow, JSON.stringify(overflow)).toEqual([]);
   await page.screenshot({ path: testInfo.outputPath('cook-mode-short-landscape.png'), fullPage: true });
+});
+
+test('mobile cook mode anchors one five-control toolbar and moves session actions into the header', async ({ page }, testInfo) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.addInitScript(() => Object.defineProperty(navigator, 'wakeLock', { configurable: true, value: { request: async () => ({ addEventListener() {}, release: async () => undefined }) } }));
+  await openCookMode(page);
+  const mode = page.getByRole('region', { name: 'Cooking mode' });
+  const controls = mode.getByRole('navigation', { name: 'Cooking controls' });
+  await expect(controls).toBeVisible();
+  const buttons = controls.getByRole('button');
+  await expect(buttons).toHaveCount(5);
+  await expect(buttons.nth(0)).toHaveAccessibleName(/Ingredients 0 of \d+ checked/);
+  await expect(buttons.nth(1)).toHaveAccessibleName('Previous step');
+  await expect(buttons.nth(1)).toBeDisabled();
+  await expect(buttons.nth(2)).toHaveAccessibleName(/Return to active step 1 of 20/);
+  await expect(buttons.nth(3)).toHaveAccessibleName('Next step');
+  await expect(buttons.nth(4)).toHaveAccessibleName('Timers');
+  await expect(mode.getByRole('button', { name: 'Exit cooking' })).toBeVisible();
+  await expect(mode.locator('.cook-mode-header-actions')).toBeHidden();
+  await expect(mode.getByRole('button', { name: 'Session settings' })).toBeVisible();
+  await page.screenshot({ path: testInfo.outputPath('cook-mode-mobile-toolbar.png'), fullPage: true });
+
+  await buttons.nth(3).click();
+  const secondStep = mode.getByRole('button', { name: /Synthetic step 2/ });
+  await expect(secondStep).toHaveAttribute('aria-current', 'step');
+  await expect(buttons.nth(2)).toHaveText('2 / 20');
+  await page.evaluate(() => window.scrollTo(0, document.body.scrollHeight));
+  await expect(buttons.nth(2)).toHaveAccessibleName(/currently off screen/);
+  const toolbarTop = await controls.evaluate(element => element.getBoundingClientRect().top);
+  expect(toolbarTop).toBeLessThan(2);
+  await buttons.nth(2).click();
+  await expect(secondStep).toBeInViewport();
+
+  await mode.locator('.step-timer-suggestion').filter({ hasText: 'Mix' }).getByRole('button', { name: 'Start timer' }).click();
+  await expect(buttons.nth(4)).toHaveAccessibleName('Timers, 1 running');
+  await buttons.nth(4).click();
+  await expect(page.getByRole('dialog', { name: 'Timers' })).toBeVisible();
+  await page.getByRole('dialog', { name: 'Timers' }).getByRole('button', { name: 'Close' }).click();
+
+  await mode.getByRole('button', { name: 'Session settings' }).click();
+  const wakeButton = page.getByRole('button', { name: 'Keep screen awake' });
+  await expect(wakeButton).toBeVisible();
+  await wakeButton.click();
+  await expect(page.locator('.cook-session-settings-panel').getByRole('status')).toContainText('Screen wake is active');
+  await page.getByRole('combobox', { name: 'Theme' }).selectOption('dark');
+  await page.evaluate(() => window.scrollTo(0, 0));
+  await page.screenshot({ path: testInfo.outputPath('cook-mode-mobile-toolbar-dark.png'), fullPage: true });
+  await mode.getByRole('button', { name: 'Exit cooking' }).click();
+  await expect(page.getByRole('button', { name: 'Start cooking' })).toBeVisible();
 });
 
 test('v3 method projection hides other additions and preserves method progress across confirmed switches', async ({ page }) => {
@@ -489,7 +539,13 @@ test('mobile ingredient sheet preserves scroll and checklist across steps, with 
   const errors = await openCookMode(page);
   const mode = page.getByRole('region', { name: 'Cooking mode' });
   const controls = mode.getByRole('navigation', { name: 'Cooking controls' });
-  for (const name of ['Ingredients', 'Previous', 'Current step', 'Next', 'Timers']) await expect(controls.getByRole('button', { name, exact: true })).toBeVisible();
+  const mobileControls = controls.getByRole('button');
+  await expect(mobileControls).toHaveCount(5);
+  await expect(mobileControls.nth(0)).toHaveAccessibleName(/Ingredients 0 of \d+ checked/);
+  await expect(mobileControls.nth(1)).toHaveAccessibleName('Previous step');
+  await expect(mobileControls.nth(2)).toHaveAccessibleName(/Return to active step/);
+  await expect(mobileControls.nth(3)).toHaveAccessibleName('Next step');
+  await expect(mobileControls.nth(4)).toHaveAccessibleName('Timers');
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   for (const button of await controls.getByRole('button').all()) expect(await button.evaluate(element => element.getBoundingClientRect().height)).toBeGreaterThanOrEqual(44);
   await page.screenshot({ path: testInfo.outputPath('cook-mode-mobile.png'), fullPage: true });
@@ -498,7 +554,7 @@ test('mobile ingredient sheet preserves scroll and checklist across steps, with 
   await lateStep.scrollIntoViewIfNeeded();
   await expect.poll(() => controls.evaluate(element => Math.round(element.getBoundingClientRect().top))).toBe(0);
   const position = await page.evaluate(() => window.scrollY);
-  await controls.getByRole('button', { name: 'Ingredients' }).click();
+  await controls.getByRole('button', { name: /Ingredients/ }).click();
   const sheet = page.getByRole('dialog', { name: 'Ingredients' });
   await expect(sheet).toBeVisible();
   await page.screenshot({ path: testInfo.outputPath('cook-mode-ingredients-sheet-mobile.png'), fullPage: true });
@@ -514,7 +570,7 @@ test('mobile ingredient sheet preserves scroll and checklist across steps, with 
   await controls.getByRole('button', { name: 'Ingredients' }).click();
   await expect(sheet.getByRole('checkbox', { name: /Sauce ingredient 23/ })).toBeChecked();
   await sheet.getByRole('button', { name: 'Close' }).click();
-  await controls.getByRole('button', { name: 'Next' }).click();
+  await controls.getByRole('button', { name: 'Next step' }).click();
   await expect(mode.getByRole('button', { name: /Synthetic finishing step 8/ })).toHaveAttribute('aria-current', 'step');
   await page.evaluate(() => window.scrollTo(0, 0));
   await controls.getByRole('button', { name: 'Timers' }).click();
@@ -522,8 +578,8 @@ test('mobile ingredient sheet preserves scroll and checklist across steps, with 
   await expect(timerPanel).toBeVisible();
   await page.screenshot({ path: testInfo.outputPath('cook-mode-timers-mobile.png'), fullPage: true });
   await timerPanel.getByRole('button', { name: 'Close' }).click();
-  await expect(controls.getByRole('button', { name: 'Current step' })).toBeEnabled();
-  await controls.getByRole('button', { name: 'Current step' }).click();
+  await expect(controls.getByRole('button', { name: /Return to active step/ })).toBeEnabled();
+  await controls.getByRole('button', { name: /Return to active step/ }).click();
   await expect(mode.getByRole('button', { name: /Synthetic finishing step 8/ })).toBeInViewport();
   expect(errors).toEqual([]);
 });

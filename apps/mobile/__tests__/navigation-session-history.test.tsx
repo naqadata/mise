@@ -11,8 +11,8 @@ it('returns from the actual Mise session route to Sessions after normal navigati
   await testRouter.push('/recipe/11111111-1111-4111-8111-111111111111');
   await view.findByText('Start or resume cooking');
   await fireEvent.press(view.getByRole('button', { name: 'Start or resume cooking' }));
-  await view.findByText('Current 1/2');
-  await fireEvent.press(view.getByRole('button', { name: '← Sessions' }));
+  await view.findByText('1 / 2');
+  await fireEvent.press(view.getByRole('button', { name: 'Back to sessions' }));
   await view.findByText('Resume cooking');
   expect(view.getPathname()).toBe('/sessions');
 });

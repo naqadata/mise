@@ -22,5 +22,5 @@ it('shows and resumes a saved cooking session from the Sessions screen', async (
   const view = await renderRouter(miseRoutes, { initialUrl: '/sessions' });
   await view.findByTestId(`resume-session-${id}`);
   await fireEvent.press(view.getByTestId(`resume-session-${id}`));
-  await view.findByText('Current 2/2');
+  await view.findByText('2 / 2');
 });

@@ -1,6 +1,6 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { cleanup, fireEvent, renderRouter, waitFor } from 'expo-router/testing-library';
-import { ScrollView } from 'react-native';
+import { ScrollView, StyleSheet } from 'react-native';
 import { getRecipe } from '../src/cookbook/cookbookApi';
 import { loadCookSession, methodKey, parseMethodState, saveCookSession, sessionKey } from '../src/cooking/cookSession';
 import { miseRoutes } from '../testUtils/navigationHarness';
@@ -36,25 +36,44 @@ it('starts a native cook session, saves step and checklist progress, and scrolls
   const view = await renderRouter(miseRoutes, { initialUrl: `/recipe/${syntheticRecipe.id}` });
   await view.findByText('Skillet beans');
   await fireEvent.press(view.getByRole('button', { name: 'Start or resume cooking' }));
-  await view.findByText('Current 1/2');
+  await view.findByText('1 / 2');
+  const toolbar = view.getByTestId('cook-controls-toolbar');
+  expect(StyleSheet.flatten(toolbar.props.style).flexWrap).toBe('nowrap');
+  expect(toolbar.props.children.map((child: { props: { testID: string } }) => child.props.testID)).toEqual([
+    'cook-ingredients-control', 'cook-previous-control', 'cook-step-counter', 'cook-next-control', 'cook-timers-control',
+  ]);
+  expect(view.getByRole('button', { name: 'Previous step' }).props.accessibilityState.disabled).toBe(true);
   await fireEvent(view.getByTestId('instructions-section'), 'layout', { nativeEvent: { layout: { x: 0, y: 920, width: 360, height: 800 } } });
   for (const group of view.getAllByTestId(/^instruction-group-/)) {
     await fireEvent(group, 'layout', { nativeEvent: { layout: { x: 0, y: 340, width: 360, height: 400 } } });
   }
   await fireEvent(view.getByTestId('cook-step-simmer'), 'layout', { nativeEvent: { layout: { x: 0, y: 280, width: 340, height: 90 } } });
   await fireEvent.press(view.getByRole('button', { name: 'Next step' }));
-  await view.findByText('Return to step 2/2');
+  await view.findByText('2 / 2');
   expect(scrollTo).toHaveBeenCalledWith({ y: 1420, animated: true });
   const stepStorage = JSON.parse((await AsyncStorage.getItem(`mise.cookSession.v1.${encodeURIComponent(syntheticRecipe.id)}`)) || '{}');
   expect(stepStorage.activeStepId).toBe('simmer');
   expect(view.getByRole('button', { name: 'Step 1: Simmer gently.' }).props.accessibilityState.selected).toBe(true);
   await fireEvent.scroll(view.getByTestId('page-scroll-view'), { nativeEvent: { contentOffset: { x: 0, y: 360 }, contentSize: { width: 360, height: 1600 }, layoutMeasurement: { width: 360, height: 800 } } });
-  await fireEvent.press(view.getByRole('button', { name: 'Open ingredient checklist' }));
+  await fireEvent.press(view.getByRole('button', { name: /Return to active step 2 of 2/ }));
+  expect(scrollTo).toHaveBeenLastCalledWith({ y: 1420, animated: true });
+  await fireEvent.press(view.getByRole('button', { name: /Ingredients 0 of \d+ checked/ }));
   await view.findByText('Ingredient checklist');
   await fireEvent.press(view.getByRole('checkbox', { name: /white beans/ }));
   await fireEvent.press(view.getByRole('button', { name: 'Close checklist' }));
   await waitFor(async () => expect(JSON.parse((await AsyncStorage.getItem(`mise.cookSession.v1.${encodeURIComponent(syntheticRecipe.id)}`)) || '{}').checkedIngredientIds).toContain('beans'));
   scrollTo.mockRestore();
+});
+
+it('opens session settings from the compact header without enabling screen wake by default', async () => {
+  const view = await renderRouter(miseRoutes, { initialUrl: `/session/${syntheticRecipe.id}` });
+  await view.findByText('1 / 2');
+  expect(view.getByRole('button', { name: 'Back to sessions' })).toBeTruthy();
+  await fireEvent.press(view.getByRole('button', { name: 'Session settings' }));
+  await view.findByText('Session settings');
+  expect(view.getByTestId('keep-awake-setting-switch').props.accessibilityState.checked).toBe(false);
+  await fireEvent.press(view.getByRole('button', { name: 'Close session settings' }));
+  expect(view.queryByText('Session settings')).toBeNull();
 });
 
 it('carries the selected detail serving target into a new session', async () => {

@@ -47,7 +47,7 @@ it('does not write default method progress after the saved method state cannot b
   });
   const write = jest.spyOn(AsyncStorage, 'setItem');
   const view = await renderRouter(miseRoutes, { initialUrl: `/session/${id}` });
-  await view.findByText('Current 1/2');
+  await view.findByText('1 / 2');
 
   await fireEvent.press(view.getByRole('button', { name: 'Next step' }));
 

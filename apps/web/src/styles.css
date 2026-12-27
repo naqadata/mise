@@ -324,6 +324,12 @@ button:disabled { cursor: not-allowed; opacity: .5; }
 .cook-mode-header-actions button { min-height: 48px; }
 .screen-wake-control { display: flex; flex-direction: column; align-items: flex-end; gap: 4px; }
 .screen-wake-control p { max-width: 240px; margin: 0; color: var(--muted); font-size: 12px; text-align: right; }
+.cook-mobile-session-actions { display: none; }
+.cook-session-settings { position: relative; }
+.cook-session-settings-trigger { display: grid; width: 44px; min-height: 44px; place-items: center; border: 1px solid var(--divider); border-radius: 9px; background: var(--surface); color: var(--action); font-size: 26px; line-height: 1; cursor: pointer; }
+.cook-session-settings-trigger:focus-visible { outline: 3px solid var(--accent-text); outline-offset: 2px; }
+.cook-session-settings-panel { position: absolute; z-index: 12; top: calc(100% + 8px); right: 0; display: grid; width: min(290px, calc(100vw - 32px)); gap: 12px; padding: 14px; border: 1px solid var(--divider); border-radius: 12px; background: var(--surface); box-shadow: 0 8px 28px rgb(0 0 0 / 18%); }
+.cook-session-settings-panel > button { min-height: 44px; }
 .cook-mode-yield, .cook-mode-description { margin: 10px 0 0; color: var(--muted); }
 .cook-mode-description { max-width: 720px; line-height: 1.55; }
 .cook-exit { min-height: 48px; flex: 0 0 auto; }
@@ -413,19 +419,21 @@ button:disabled { cursor: not-allowed; opacity: .5; }
   .recipe-detail-cooking { padding-bottom: 32px; }
   .cook-mode-header { flex-direction: column; align-items: stretch; gap: 12px; padding-top: 10px; }
   .cook-mode-header h1 { font-size: clamp(30px, 9vw, 40px); }
-  .cook-mode-header-actions { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; }
-  .cook-mode-header-actions button { padding: 10px 12px; font-size: 12px; }
-  .cook-mode-header-actions > button { width: 100%; }
-  .screen-wake-control { grid-column: 1 / -1; align-items: stretch; }
-  .screen-wake-control p { max-width: none; text-align: left; }
+  .cook-mode-header-actions { display: none; }
+  .cook-mobile-session-actions { display: flex; min-height: 44px; align-items: center; justify-content: space-between; }
+  .cook-mobile-back { min-height: 44px; padding: 8px 12px; }
+  .cook-session-settings-panel .screen-wake-control { align-items: stretch; }
+  .cook-session-settings-panel .screen-wake-control p { max-width: none; text-align: left; }
   .cook-mode-layout { display: block; padding-top: 8px; }
   .cook-ingredient-panel, .cook-step-navigation { display: none; }
   .cook-instruction-group { margin-top: 8px; }
   .cook-instruction-group h2 { font-size: 24px; }
   .cook-step { min-height: 68px; padding: 14px 12px; }
   .cook-step-metadata { padding-left: 12px; }
-  .cook-mobile-controls { position: sticky; top: 0; z-index: 8; display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 4px; margin: 10px -20px 0; padding: 6px 10px; border-top: 1px solid var(--divider); border-bottom: 1px solid var(--divider); background: var(--surface); }
-  .cook-mobile-controls button { min-width: 0; min-height: 48px; padding: 5px 2px; font-size: 12px; line-height: 1.15; overflow-wrap: anywhere; }
+  .cook-mobile-controls { position: sticky; top: env(safe-area-inset-top, 0px); z-index: 8; display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 4px; margin: 10px -20px 0; padding: 6px 10px; border-top: 1px solid var(--divider); border-bottom: 1px solid var(--divider); background: var(--surface); }
+  .cook-mobile-controls button { display: flex; min-width: 0; min-height: 48px; flex-direction: column; align-items: center; justify-content: center; gap: 1px; padding: 3px 2px; font-size: 14px; line-height: 1.1; font-variant-numeric: tabular-nums; }
+  .cook-mobile-controls button > span { font-size: 22px; line-height: 1.05; }
+  .cook-mobile-controls button > small { min-width: 12px; font-size: 10px; line-height: 1; font-weight: 700; }
   .cook-mobile-controls button:focus-visible { outline: 3px solid var(--accent-text); outline-offset: -3px; }
   .cook-ingredients-dialog { position: fixed; inset: auto 0 0; width: 100%; max-width: none; max-height: min(82vh, 760px); margin: 0; border-radius: 16px 16px 0 0; }
   .cook-ingredients-sheet { padding: 18px 18px calc(18px + env(safe-area-inset-bottom)); }
@@ -536,14 +544,17 @@ textarea::placeholder { color: var(--muted); opacity: 1; }
 }
 @media (orientation: landscape) and (max-height: 500px) {
   .global-timer-trigger { display: none; }
-  .cook-mode-header-actions { display: grid; flex: 1 1 auto; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; }
-  .cook-mode-header-actions > button { width: 100%; min-height: 40px; padding: 8px; font-size: 12px; }
-  .screen-wake-control { grid-column: 1 / -1; align-items: stretch; }
-  .screen-wake-control p { max-width: none; text-align: left; }
+  .cook-mode-header-actions { display: none; }
+  .cook-mobile-session-actions { display: flex; min-height: 44px; align-items: center; justify-content: space-between; }
+  .cook-mobile-back { min-height: 44px; padding: 8px 12px; }
+  .cook-session-settings-panel .screen-wake-control { align-items: stretch; }
+  .cook-session-settings-panel .screen-wake-control p { max-width: none; text-align: left; }
   .cook-mode-layout { display: block; }
   .cook-ingredient-panel, .cook-step-navigation { display: none; }
-  .cook-mobile-controls { position: sticky; top: 0; z-index: 8; display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 4px; margin: 10px -20px 0; padding: 6px 10px; border-top: 1px solid var(--divider); border-bottom: 1px solid var(--divider); background: var(--surface); }
-  .cook-mobile-controls button { min-width: 0; min-height: 48px; padding: 5px 2px; font-size: 12px; line-height: 1.15; overflow-wrap: anywhere; }
+  .cook-mobile-controls { position: sticky; top: env(safe-area-inset-top, 0px); z-index: 8; display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 4px; margin: 10px -20px 0; padding: 6px 10px; border-top: 1px solid var(--divider); border-bottom: 1px solid var(--divider); background: var(--surface); }
+  .cook-mobile-controls button { display: flex; min-width: 0; min-height: 48px; flex-direction: column; align-items: center; justify-content: center; gap: 1px; padding: 3px 2px; font-size: 14px; line-height: 1.1; font-variant-numeric: tabular-nums; }
+  .cook-mobile-controls button > span { font-size: 22px; line-height: 1.05; }
+  .cook-mobile-controls button > small { min-width: 12px; font-size: 10px; line-height: 1; font-weight: 700; }
 }
 @media (min-width: 1100px) {
   .app-shell { grid-template-columns: 224px minmax(0, 1fr); }
