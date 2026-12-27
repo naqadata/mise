@@ -22,7 +22,7 @@
       },
       "predictiveBackGestureEnabled": true
     },
-    "plugins": ["expo-router", "expo-notifications", "expo-sharing", "./plugins/withNetworkSecurityConfig", "./plugins/withOfflineCookbookBackup", "./plugins/withAndroidReleaseSigning"],
+    "plugins": ["expo-router", "expo-notifications", "expo-sharing", ["expo-navigation-bar", { "enforceContrast": false }], "./plugins/withNetworkSecurityConfig", "./plugins/withOfflineCookbookBackup", "./plugins/withAndroidReleaseSigning"],
     "web": {
       "favicon": "./assets/favicon.png"
     }
