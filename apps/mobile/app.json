@@ -2,7 +2,7 @@
   "expo": {
     "name": "Mise",
     "slug": "mise-mobile",
-    "version": "1.0.0",
+    "version": "1.0.1",
     "scheme": "mise",
     "orientation": "default",
     "icon": "./assets/icon.png",
@@ -12,6 +12,7 @@
     },
     "android": {
       "package": "com.naqadata.mise",
+      "versionCode": 2,
       "icon": "./assets/mise-icon-legacy.png",
       "permissions": ["SCHEDULE_EXACT_ALARM"],
       "adaptiveIcon": {
@@ -21,7 +22,7 @@
       },
       "predictiveBackGestureEnabled": true
     },
-    "plugins": ["expo-router", "expo-notifications", "expo-sharing", "./plugins/withNetworkSecurityConfig", "./plugins/withOfflineCookbookBackup"],
+    "plugins": ["expo-router", "expo-notifications", "expo-sharing", "./plugins/withNetworkSecurityConfig", "./plugins/withOfflineCookbookBackup", "./plugins/withAndroidReleaseSigning"],
     "web": {
       "favicon": "./assets/favicon.png"
     }
