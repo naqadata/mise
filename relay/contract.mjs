@@ -8,6 +8,7 @@ const validateSchema = validators.recipe;
 const validateSchemaV2 = validators.recipeV2;
 const validateSchemaV3 = validators.recipeV3;
 const validateEnvelopeSchema = validators.envelope;
+const validateUpdateEnvelopeSchema = validators.updateEnvelope;
 
 export class ContractError extends Error {}
 
@@ -251,9 +252,13 @@ export function validateEnvelope(envelope) {
   let encodedSize;
   try { encodedSize = Buffer.byteLength(canonicalize(envelope), 'utf8'); } catch { throw new ContractError('envelope is not valid interoperable JSON'); }
   if (encodedSize > MAX_JSON_BYTES) throw new ContractError('JSON exceeds 100 KiB');
-  schemaOrThrow(validateEnvelopeSchema, envelope, 'envelope');
+  const isUpdate = envelope?.operation === 'update';
+  schemaOrThrow(isUpdate ? validateUpdateEnvelopeSchema : validateEnvelopeSchema, envelope, 'envelope');
   if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(envelope.submissionId)) throw new ContractError('submissionId must be a canonical UUID');
-  validateRecipe(envelope.payload);
+  if (isUpdate) {
+    validateRecipe({ ...envelope.payload, provenance: { source: 'chatgpt' } });
+    if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(envelope.recipeId)) throw new ContractError('recipeId must be a canonical UUID');
+  } else validateRecipe(envelope.payload);
   return envelope;
 }
 
@@ -261,5 +266,20 @@ export function canonicalDigest(payload) {
   validateRecipe(payload);
   const canonical = canonicalize(payload);
   if (canonical === undefined) throw new ContractError('payload cannot be canonicalized');
+  return createHash('sha256').update(canonical, 'utf8').digest('hex');
+}
+
+export function submissionDigest(envelope) {
+  if (envelope.operation !== 'update') return canonicalDigest(envelope.payload);
+  const identity = {
+    operation: 'update',
+    recipeId: envelope.recipeId.toLowerCase(),
+    expectedRevision: envelope.expectedRevision,
+    changedFields: envelope.changedFields,
+    payload: envelope.payload,
+  };
+  let canonical;
+  try { canonical = canonicalize(identity); } catch { throw new ContractError('update cannot be canonicalized'); }
+  if (canonical === undefined) throw new ContractError('update cannot be canonicalized');
   return createHash('sha256').update(canonical, 'utf8').digest('hex');
 }

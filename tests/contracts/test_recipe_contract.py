@@ -13,6 +13,7 @@ from mise_api.contract import (
     parse_json,
     project_recipe_method,
     resolve_quantity_reference,
+    submission_digest,
     validate_envelope,
     validate_recipe,
 )
@@ -36,6 +37,7 @@ V2_FIXTURE = json.loads((ROOT / "contracts/fixture-v2-synthetic.json").read_text
 V2_ENVELOPE = json.loads((ROOT / "contracts/fixture-envelope-v2-synthetic.json").read_text())
 V2_NEGATIVE = json.loads((ROOT / "contracts/v2-negative-cases.json").read_text())
 V3_FIXTURE = json.loads((ROOT / "contracts/fixture-v3-synthetic.json").read_text())
+UPDATE_ENVELOPE = json.loads((ROOT / "contracts/fixture-envelope-update-synthetic.json").read_text())
 
 
 def test_v3_shared_and_method_content_validate_and_project_deterministically() -> None:
@@ -123,6 +125,30 @@ def _set_path(value: dict, path: str, replacement: object, remove: bool = False)
 
 def test_submission_envelope_is_valid() -> None:
     assert validate_envelope(ENVELOPE) == ENVELOPE
+
+
+def test_update_envelope_is_valid_and_digest_binds_revision_and_changed_fields() -> None:
+    assert validate_envelope(UPDATE_ENVELOPE) == UPDATE_ENVELOPE
+    original = submission_digest(UPDATE_ENVELOPE)
+    assert original == "f83f72247130fe5443b1b8b8d12c657c7c44f9a555d6377e20ac1957e0b16cf6"
+    for field, value in (("expectedRevision", 5), ("changedFields", ["tags"])):
+        candidate = copy.deepcopy(UPDATE_ENVELOPE)
+        candidate[field] = value
+        assert submission_digest(candidate) != original
+
+
+@pytest.mark.parametrize("field,value", [
+    ("recipeId", "not-a-uuid"),
+    ("expectedRevision", 0),
+    ("changedFields", ["provenance"]),
+    ("changedFields", ["title", "title"]),
+    ("payload.schemaVersion", 4),
+])
+def test_update_envelope_rejects_invalid_target_revision_or_mask(field: str, value: object) -> None:
+    candidate = copy.deepcopy(UPDATE_ENVELOPE)
+    _set_path(candidate, field, value)
+    with pytest.raises(ContractError):
+        validate_envelope(candidate)
 
 
 def test_shared_v2_conformance_fixture_validates_and_allows_repeated_references() -> None:

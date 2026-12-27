@@ -29,6 +29,7 @@ SCHEMAS = {
     3: json.loads((ROOT / "contracts/recipe-v3.schema.json").read_text(encoding="utf-8")),
 }
 ENVELOPE_SCHEMA = json.loads((ROOT / "contracts/submission-v1.schema.json").read_text(encoding="utf-8"))
+UPDATE_ENVELOPE_SCHEMA = json.loads((ROOT / "contracts/submission-v2.schema.json").read_text(encoding="utf-8"))
 _format_checker = FormatChecker()
 
 
@@ -50,9 +51,11 @@ def _is_rfc3339(value: Any) -> bool:
 
 _recipe_validators = {version: Draft202012Validator(schema, format_checker=_format_checker) for version, schema in SCHEMAS.items()}
 _envelope_validator = Draft202012Validator(ENVELOPE_SCHEMA, format_checker=_format_checker)
+_update_envelope_validator = Draft202012Validator(UPDATE_ENVELOPE_SCHEMA, format_checker=_format_checker)
 for schema in SCHEMAS.values():
     Draft202012Validator.check_schema(schema)
 Draft202012Validator.check_schema(ENVELOPE_SCHEMA)
+Draft202012Validator.check_schema(UPDATE_ENVELOPE_SCHEMA)
 
 
 class ContractError(ValueError):
@@ -352,7 +355,9 @@ def validate_recipe(payload: Any) -> dict[str, Any]:
 def validate_envelope(envelope: Any) -> dict[str, Any]:
     _check_tree(envelope)
     _check_encoded_size(envelope)
-    errors = list(_envelope_validator.iter_errors(envelope))
+    is_update = isinstance(envelope, dict) and envelope.get("operation") == "update"
+    validator = _update_envelope_validator if is_update else _envelope_validator
+    errors = list(validator.iter_errors(envelope))
     if errors:
         raise ContractError("envelope: " + "; ".join(error.message for error in errors[:8]))
     try:
@@ -367,7 +372,14 @@ def validate_envelope(envelope: Any) -> dict[str, Any]:
             raise ValueError("noncanonical UUID")
     except ValueError as error:
         raise ContractError("submissionId must be a canonical UUID") from error
-    validate_recipe(envelope["payload"])
+    if is_update:
+        candidate = envelope["payload"]
+        # Provenance is owner-private metadata and is deliberately not shared with ChatGPT.
+        # A harmless validation placeholder lets the existing versioned semantic validator
+        # validate the complete candidate recipe without accepting or persisting provenance.
+        validate_recipe({**candidate, "provenance": {"source": "chatgpt"}})
+    else:
+        validate_recipe(envelope["payload"])
     return envelope
 
 
@@ -375,3 +387,17 @@ def canonical_digest(payload: dict[str, Any]) -> str:
     """SHA-256 of RFC 8785 canonical bytes for the validated payload only."""
     validate_recipe(payload)
     return hashlib.sha256(rfc8785.dumps(payload)).hexdigest()
+
+
+def submission_digest(envelope: dict[str, Any]) -> str:
+    """Digest the content identity used for idempotent create or update retries."""
+    if envelope.get("operation") != "update":
+        return canonical_digest(envelope["payload"])
+    identity = {
+        "operation": "update",
+        "recipeId": envelope["recipeId"].lower(),
+        "expectedRevision": envelope["expectedRevision"],
+        "changedFields": envelope["changedFields"],
+        "payload": envelope["payload"],
+    }
+    return hashlib.sha256(rfc8785.dumps(identity)).hexdigest()

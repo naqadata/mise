@@ -4,13 +4,14 @@
 
 The recipe detail screen exposes an explicit **Edit with ChatGPT** action. On tap, the mobile app fetches that recipe again from the trusted-LAN cookbook API. It writes one named JSON file into the app-private cache and shares it with MIME type `application/json` through Expo Sharing's Android system share sheet. The cached file is removed after the share sheet returns; if the app is terminated before cleanup, Android can later clear the private cache.
 
-The JSON file contains one envelope:
+The JSON file contains one envelope. It includes the canonical schema version alongside the complete recipe object so a future confirmed update can validate without inferring or converting the recipe version. Provenance remains private to Mise and is omitted from the handoff.
 
 ```json
 {
   "format": "mise.recipe-handoff.v1",
   "recipeId": "<stable recipe id>",
   "expectedRevision": 1,
+  "schemaVersion": 3,
   "recipe": { "<complete canonical recipe object>": "..." }
 }
 ```
@@ -21,7 +22,7 @@ The action does not write to Mise, invoke the relay, or claim that a proposal wa
 
 ## MISE-46 integration boundary
 
-The receiving flow should validate `format`, `recipeId` and `expectedRevision` against the current recipe before presenting a proposal. MISE-46 owns import, preview, explicit confirmation and stale-revision rejection. This attachment alone is not proof of a safe or successful update round trip.
+The receiving flow should validate `format`, `recipeId`, `expectedRevision` and `schemaVersion` before presenting a proposal. MISE-46 owns import, preview, explicit confirmation and stale-revision rejection. This attachment alone is not proof of a safe or successful update round trip.
 
 ## Validation evidence
 

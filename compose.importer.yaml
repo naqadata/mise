@@ -17,6 +17,7 @@ services:
     environment:
       MISE_DATABASE_PATH: /var/lib/mise/db/mise.sqlite3
       MISE_RELAY_ORIGIN: ${MISE_RELAY_ORIGIN:-}
+      MISE_RECIPE_UPDATES_ENABLED: "false"
       MISE_SIWC_FILE: /run/mise-secrets/siwc
       MISE_IMPORTER_TOKEN_FILE: /run/mise-secrets/importer-token
     volumes:

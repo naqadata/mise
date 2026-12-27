@@ -8,6 +8,7 @@ it('preserves identity, revision, and full multi-method canonical content in a n
     format: 'mise.recipe-handoff.v1',
     recipeId: syntheticRecipe.id,
     expectedRevision: syntheticRecipe.revision,
+    schemaVersion: 3,
     recipe: syntheticRecipe.payload.recipe,
   });
   expect(JSON.stringify(handoff.recipe)).toContain('oven');
@@ -21,10 +22,16 @@ it('preserves legacy canonical recipe fields without inventing method data', () 
   const handoff = JSON.parse(createRecipeShareJson({
     ...syntheticRecipe,
     revision: 1,
-    payload: { recipe: legacyRecipe },
+    payload: { schemaVersion: 1, recipe: legacyRecipe },
   })) as Record<string, unknown>;
 
   expect(handoff.expectedRevision).toBe(1);
+  expect(handoff.schemaVersion).toBe(1);
   expect(handoff.recipe).toEqual(legacyRecipe);
   expect(handoff.recipe).not.toHaveProperty('instructionSequence');
+});
+
+it('refuses to share a recipe without an explicit canonical schema version', () => {
+  expect(() => createRecipeShareJson({ ...syntheticRecipe, payload: { recipe: syntheticRecipe.payload.recipe } }))
+    .toThrow('The current recipe schema version is unavailable. Refresh the recipe and try again.');
 });
