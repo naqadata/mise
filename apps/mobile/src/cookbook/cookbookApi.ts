@@ -43,7 +43,7 @@ export type RecipeRecord = {
   revision: number;
   created_at: string;
   updated_at: string;
-  payload: { recipe: Recipe; provenance?: Record<string, string> };
+  payload: { schemaVersion?: 1 | 2 | 3; recipe: Recipe; provenance?: Record<string, string> };
 };
 export type RecipeSearchResult = {
   items: RecipeRecord[];

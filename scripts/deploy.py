@@ -29,6 +29,7 @@ RELEASE_PATHS = (
     "contracts/recipe-v2.schema.json",
     "contracts/recipe-v3.schema.json",
     "contracts/submission-v1.schema.json",
+    "contracts/submission-v2.schema.json",
     "scripts/backup-transfer.sh",
     "scripts/backup-transfer-run.sh",
     "scripts/backup-transfer-lock.py",

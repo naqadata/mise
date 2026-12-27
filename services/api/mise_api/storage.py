@@ -262,18 +262,24 @@ class RecipeStore:
             connection.close()
 
     def update(self, recipe_id: str, revision: int, payload: dict) -> int:
+        with self.write() as connection:
+            return self.update_in_transaction(connection, recipe_id, revision, payload)
+
+    def update_in_transaction(
+        self, connection: sqlite3.Connection, recipe_id: str, revision: int, payload: dict
+    ) -> int:
+        """Update one recipe inside the caller's transaction, including derived metadata."""
         validate_recipe(payload)
         fingerprint = canonical_digest(payload)
         encoded = json.dumps(payload, ensure_ascii=False, separators=(",", ":"))
-        with self.write() as connection:
-            result = connection.execute(
-                "UPDATE recipes SET payload=?, fingerprint=?, revision=revision+1, updated_at=? "
-                "WHERE id=? AND revision=?",
-                (encoded, fingerprint, _now(), recipe_id, revision),
-            )
-            if result.rowcount != 1:
-                self._raise_missing_or_conflict(connection, recipe_id)
-            _save_metadata(connection, recipe_id, payload)
+        result = connection.execute(
+            "UPDATE recipes SET payload=?, fingerprint=?, revision=revision+1, updated_at=? "
+            "WHERE id=? AND revision=?",
+            (encoded, fingerprint, _now(), recipe_id, revision),
+        )
+        if result.rowcount != 1:
+            self._raise_missing_or_conflict(connection, recipe_id)
+        _save_metadata(connection, recipe_id, payload)
         return revision + 1
 
     @staticmethod

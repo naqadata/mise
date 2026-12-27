@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import argparse
+import copy
 import hashlib
 import http.client
 import json
@@ -27,6 +28,7 @@ from .contract import (
     ContractError,
     canonical_digest,
     parse_json,
+    submission_digest,
     validate_envelope,
 )
 from .imports import find_duplicate
@@ -134,9 +136,11 @@ class RelayClient:
             raise TransientError("invalid relay page")
         return items
 
-    def ack(self, submission_id: str, digest: str, outcome: str) -> None:
-        result = self._request("/api/importer/ack", {"id": submission_id, "digest": digest,
-                                                     "outcome": outcome})
+    def ack(self, submission_id: str, digest: str, outcome: str, failure_code: str | None = None) -> None:
+        body = {"id": submission_id, "digest": digest, "outcome": outcome}
+        if failure_code:
+            body["failureCode"] = failure_code
+        result = self._request("/api/importer/ack", body)
         if result != {"state": outcome}:
             raise TransientError("invalid relay acknowledgement")
 
@@ -156,7 +160,9 @@ def _identity(item: object) -> tuple[str, str]:
     return identity, digest
 
 
-def process(store: RecipeStore, item: object) -> tuple[str, str, str]:
+def process(
+    store: RecipeStore, item: object, *, updates_enabled: bool = False
+) -> tuple[str, str, str, str | None]:
     """Atomically commit a terminal receipt and recipe or local review before ack."""
     identity, digest = _identity(item)
     try:
@@ -176,8 +182,11 @@ def process(store: RecipeStore, item: object) -> tuple[str, str, str]:
         if not isinstance(payload, dict):
             raise PermanentError("relay payload cannot be authenticated")
         try:
-            observed_digest = hashlib.sha256(rfc8785.dumps(payload)).hexdigest()
-        except (ValueError, TypeError, rfc8785.CanonicalizationError) as error:
+            if envelope.get("operation") == "update":
+                observed_digest = submission_digest(envelope)
+            else:
+                observed_digest = hashlib.sha256(rfc8785.dumps(payload)).hexdigest()
+        except (ValueError, TypeError, KeyError, AttributeError, rfc8785.CanonicalizationError) as error:
             raise PermanentError("relay payload cannot be authenticated") from error
         if observed_digest != digest:
             raise PermanentError("relay digest mismatch")
@@ -207,31 +216,81 @@ def process(store: RecipeStore, item: object) -> tuple[str, str, str]:
             if (old["digest"] != digest or (valid and old["policy"] != policy)
                     or (not valid and old["outcome"] != "rejected")):
                 raise ConflictError("submission ID conflict")
-            return identity, digest, old["outcome"]
+            old_row = connection.execute(
+                "SELECT failure_code FROM relay_receipts WHERE submission_id=?", (identity,)
+            ).fetchone()
+            return identity, digest, old["outcome"], old_row["failure_code"]
         # Do not let a remote submission alias an existing manual receipt.
         if connection.execute("SELECT 1 FROM import_receipts WHERE submission_id=?", (identity,)).fetchone():
             raise ConflictError("submission ID already exists")
         recipe_id = None
         outcome = "rejected"
         review = None
+        failure_code = "invalid_submission" if not valid else None
         if valid:
-            payload = envelope["payload"]
-            duplicate = find_duplicate(connection, digest)
-            if duplicate and policy == "review":
-                if connection.execute("SELECT COUNT(*) FROM relay_receipts WHERE review_envelope IS NOT NULL").fetchone()[0] >= MAX_REVIEW:
-                    raise TransientError("review queue full")
-                outcome, review = "review", encoded
+            if envelope.get("operation") == "update":
+                requested_recipe_id = str(uuid.UUID(envelope["recipeId"]))
+                if not updates_enabled:
+                    failure_code = "updates_disabled"
+                else:
+                    current = connection.execute(
+                        "SELECT revision,payload FROM recipes WHERE id=?", (requested_recipe_id,)
+                    ).fetchone()
+                    if current is None:
+                        failure_code = "recipe_not_found"
+                    else:
+                        # Receipts reference recipes with ON DELETE SET NULL. Only attach a
+                        # target after confirming it still exists in this transaction.
+                        recipe_id = requested_recipe_id
+                        if current["revision"] != envelope["expectedRevision"]:
+                            failure_code = "stale_revision"
+                        else:
+                            current_payload = json.loads(current["payload"])
+                            if current_payload["schemaVersion"] != envelope["payload"]["schemaVersion"]:
+                                failure_code = "schema_version_conflict"
+                            else:
+                                merged = copy.deepcopy(current_payload)
+                                candidate = envelope["payload"]["recipe"]
+                                for field in envelope["changedFields"]:
+                                    if field in candidate:
+                                        merged["recipe"][field] = copy.deepcopy(candidate[field])
+                                    else:
+                                        merged["recipe"].pop(field, None)
+                                try:
+                                    validate_envelope({
+                                        "submissionId": identity,
+                                        "duplicatePolicy": policy,
+                                        "payload": merged,
+                                    })
+                                    store.update_in_transaction(
+                                        connection, recipe_id, envelope["expectedRevision"], merged
+                                    )
+                                except ContractError:
+                                    failure_code = "invalid_update"
+                                except ConflictError:
+                                    failure_code = "stale_revision"
+                                else:
+                                    outcome = "imported"
+                                    failure_code = None
             else:
-                recipe_id = str(uuid.uuid4())
-                timestamp = _now()
-                connection.execute("INSERT INTO recipes VALUES (?, 1, ?, ?, ?, ?)",
-                                   (recipe_id, timestamp, timestamp, json.dumps(payload, ensure_ascii=False, separators=(",", ":")), digest))
-                _save_metadata(connection, recipe_id, payload)
-                outcome = "imported"
+                payload = envelope["payload"]
+                duplicate = find_duplicate(connection, digest)
+                if duplicate and policy == "review":
+                    if connection.execute("SELECT COUNT(*) FROM relay_receipts WHERE review_envelope IS NOT NULL").fetchone()[0] >= MAX_REVIEW:
+                        raise TransientError("review queue full")
+                    outcome, review = "review", encoded
+                else:
+                    recipe_id = str(uuid.uuid4())
+                    timestamp = _now()
+                    connection.execute("INSERT INTO recipes VALUES (?, 1, ?, ?, ?, ?)",
+                                       (recipe_id, timestamp, timestamp, json.dumps(payload, ensure_ascii=False, separators=(",", ":")), digest))
+                    _save_metadata(connection, recipe_id, payload)
+                    outcome = "imported"
+                    failure_code = None
         connection.execute("INSERT INTO relay_receipts VALUES (?, ?, ?, ?, ?, ?, NULL, ?, ?)",
                            (identity, digest, policy, outcome, recipe_id, review,
-                            "invalid_submission" if not valid else None, _now()))
-    return identity, digest, outcome
+                            failure_code, _now()))
+    return identity, digest, outcome, failure_code
 
 
 def set_status(store: RecipeStore, state: str, success: bool = False) -> None:
@@ -242,7 +301,7 @@ def set_status(store: RecipeStore, state: str, success: bool = False) -> None:
             updated_at=excluded.updated_at""", (state, _now() if success else None, _now()))
 
 
-def sync_once(store: RecipeStore, client: RelayClient) -> int:
+def sync_once(store: RecipeStore, client: RelayClient, *, updates_enabled: bool = False) -> int:
     completed = 0
     failures = False
     offset = 0
@@ -251,8 +310,11 @@ def sync_once(store: RecipeStore, client: RelayClient) -> int:
         blocked = 0
         for item in items:
             try:
-                identity, digest, outcome = process(store, item)
-                client.ack(identity, digest, outcome)
+                identity, digest, outcome, failure_code = process(store, item, updates_enabled=updates_enabled)
+                if failure_code:
+                    client.ack(identity, digest, outcome, failure_code)
+                else:
+                    client.ack(identity, digest, outcome)
                 completed += 1
                 if outcome in ("review", "rejected"):
                     failures = True
@@ -339,7 +401,8 @@ def main() -> None:
     delay = 30
     while True:
         try:
-            count = sync_once(store, client)
+            updates_enabled = os.environ.get("MISE_RECIPE_UPDATES_ENABLED", "false").lower() == "true"
+            count = sync_once(store, client, updates_enabled=updates_enabled)
             delay = 30
             if args.command == "sync":
                 print(json.dumps({"processed": count, **status(store)})); return

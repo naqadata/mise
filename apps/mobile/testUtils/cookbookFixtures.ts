@@ -7,6 +7,7 @@ export const syntheticRecipe: RecipeRecord = {
   created_at: '2026-01-01T12:00:00Z',
   updated_at: '2026-01-02T12:00:00Z',
   payload: {
+    schemaVersion: 3,
     recipe: {
       title: 'Skillet beans',
       description: 'A short synthetic recipe for native UI checks.',

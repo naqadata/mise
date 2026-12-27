@@ -10,7 +10,7 @@ from uuid import uuid4
 import pytest
 import rfc8785
 from mise_api import importer
-from mise_api.contract import canonical_digest
+from mise_api.contract import canonical_digest, submission_digest
 from mise_api.storage import ConflictError, RecipeStore
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -21,6 +21,27 @@ def item(policy='review', payload=None):
     identity = str(uuid4())
     envelope = {'submissionId': identity, 'duplicatePolicy': policy, 'payload': payload}
     return {'id': identity, 'digest': canonical_digest(payload), 'duplicatePolicy': policy,
+            'envelope': envelope, 'created': 1}
+
+
+def update_item(recipe_id, revision, *, changed_fields=('title',), candidate=None):
+    payload = json.loads((ROOT / 'contracts/fixture-v3-synthetic.json').read_text())
+    recipe = payload['recipe']
+    recipe['title'] = 'Fixture: revised synthetic tomato dip'
+    recipe['tags'] = ['shared update tag']
+    if candidate is not None:
+        recipe = candidate
+    identity = str(uuid4())
+    envelope = {
+        'submissionId': identity,
+        'duplicatePolicy': 'review',
+        'operation': 'update',
+        'recipeId': recipe_id,
+        'expectedRevision': revision,
+        'changedFields': list(changed_fields),
+        'payload': {'schemaVersion': 3, 'recipe': recipe},
+    }
+    return {'id': identity, 'digest': submission_digest(envelope), 'duplicatePolicy': 'review',
             'envelope': envelope, 'created': 1}
 
 
@@ -40,8 +61,8 @@ class FakeRelay:
     def poll(self, offset=0):
         return self.items[offset:offset + 10]
 
-    def ack(self, identity, digest, outcome):
-        self.acks.append((identity, digest, outcome))
+    def ack(self, identity, digest, outcome, failure_code=None):
+        self.acks.append((identity, digest, outcome, failure_code))
         if self.fail_ack:
             raise importer.TransientError('synthetic failure')
         self.items = [value for value in self.items if value.get('id') != identity]
@@ -56,7 +77,7 @@ def test_lost_ack_after_commit_replays_without_duplicate(store):
     relay.fail_ack = False
     assert importer.sync_once(store, relay) == 1
     assert len(store.list(10, 0)) == 1
-    assert relay.acks[-1] == (entry['id'], entry['digest'], 'imported')
+    assert relay.acks[-1] == (entry['id'], entry['digest'], 'imported', None)
     assert importer.status(store)['state']['state'] == 'ok'
 
 
@@ -67,7 +88,7 @@ def test_v2_submission_imports_and_preserves_canonical_content(store):
     assert importer.sync_once(store, relay) == 1
     records = store.list(10, 0)
     assert records[0]['payload'] == payload
-    assert relay.acks == [(entry['id'], entry['digest'], 'imported')]
+    assert relay.acks == [(entry['id'], entry['digest'], 'imported', None)]
 
 
 def test_duplicate_review_is_durable_and_explicit(store):
@@ -114,7 +135,7 @@ def test_invalid_recipe_with_matching_identity_and_digest_is_rejected(store):
     entry['digest'] = hashlib.sha256(rfc8785.dumps(entry['envelope']['payload'])).hexdigest()
     relay = FakeRelay([entry])
     assert importer.sync_once(store, relay) == 1
-    assert relay.acks == [(entry['id'], entry['digest'], 'rejected')]
+    assert relay.acks == [(entry['id'], entry['digest'], 'rejected', 'invalid_submission')]
     assert not store.list(10, 0)
     with store.write() as db:
         row = db.execute('SELECT outcome,review_envelope,failure_code FROM relay_receipts').fetchone()
@@ -138,7 +159,7 @@ def test_bad_identity_does_not_block_later_page(store):
     valid = item()
     relay = FakeRelay(invalid + [valid])
     assert importer.sync_once(store, relay) == 1
-    assert relay.acks == [(valid['id'], valid['digest'], 'imported')]
+    assert relay.acks == [(valid['id'], valid['digest'], 'imported', None)]
     assert importer.status(store)['state']['state'] == 'attention'
 
 
@@ -259,13 +280,13 @@ def test_importer_schema_upgrade_preserves_existing_recipe(tmp_path):
 def test_failed_ack_does_not_block_other_items_on_permanent_conflict(store):
     first, second = item(), item()
     class ConflictingRelay(FakeRelay):
-        def ack(self, identity, digest, outcome):
+        def ack(self, identity, digest, outcome, failure_code=None):
             if identity == first['id']:
                 raise importer.PermanentError('synthetic conflict')
-            return super().ack(identity, digest, outcome)
+            return super().ack(identity, digest, outcome, failure_code)
     relay = ConflictingRelay([first, second])
     assert importer.sync_once(store, relay) == 1
-    assert relay.acks == [(second['id'], second['digest'], 'review')]
+    assert relay.acks == [(second['id'], second['digest'], 'review', None)]
     assert importer.status(store)['state']['state'] == 'attention'
 
 
@@ -338,3 +359,107 @@ def test_pagination_progresses_when_ack_mutation_shrinks_page(store):
     assert relay.items == [blocked]
     assert relay.offsets == [0, 1, 1]
     assert importer.status(store)['state']['state'] == 'attention'
+
+
+def test_confirmed_update_is_atomic_idempotent_and_preserves_unshared_data(store):
+    original = json.loads((ROOT / 'contracts/fixture-v3-synthetic.json').read_text())
+    original['provenance'] = {'source': 'manual'}
+    original['recipe']['notes'] = [{'kind': 'other', 'text': 'Keep this private note.'}]
+    original['recipe']['tags'] = ['existing tag']
+    recipe_id = str(uuid4())
+    store.create(original, recipe_id)
+    entry = update_item(recipe_id, 1)
+    relay = FakeRelay([entry])
+
+    assert importer.sync_once(store, relay, updates_enabled=True) == 1
+    saved = store.get(recipe_id)
+    assert saved['revision'] == 2
+    assert saved['payload']['recipe']['title'] == 'Fixture: revised synthetic tomato dip'
+    assert saved['payload']['recipe']['tags'] == ['existing tag']
+    assert saved['payload']['recipe']['notes'] == original['recipe']['notes']
+    assert saved['payload']['provenance'] == {'source': 'manual'}
+    assert relay.acks == [(entry['id'], entry['digest'], 'imported', None)]
+
+    # A retry uses the durable relay receipt and does not apply a second revision.
+    assert importer.process(store, entry, updates_enabled=True) == (entry['id'], entry['digest'], 'imported', None)
+    assert store.get(recipe_id)['revision'] == 2
+
+
+def test_update_changed_fields_can_explicitly_clear_only_selected_field(store):
+    payload = json.loads((ROOT / 'contracts/fixture-v3-synthetic.json').read_text())
+    payload['recipe']['tags'] = ['remove me']
+    recipe_id = str(uuid4())
+    store.create(payload, recipe_id)
+    candidate = json.loads(json.dumps(payload['recipe']))
+    candidate.pop('tags')
+    entry = update_item(recipe_id, 1, changed_fields=('tags',), candidate=candidate)
+
+    assert importer.process(store, entry, updates_enabled=True) == (entry['id'], entry['digest'], 'imported', None)
+    saved = store.get(recipe_id)
+    assert 'tags' not in saved['payload']['recipe']
+    assert saved['payload']['recipe']['title'] == payload['recipe']['title']
+    assert saved['revision'] == 2
+
+
+@pytest.mark.parametrize('updates_enabled,revision,expected_failure', [
+    (False, 1, 'updates_disabled'),
+    (True, 2, 'stale_revision'),
+])
+def test_disabled_or_stale_update_is_durably_rejected_without_mutation(store, updates_enabled, revision,
+                                                                      expected_failure):
+    payload = json.loads((ROOT / 'contracts/fixture-v3-synthetic.json').read_text())
+    recipe_id = str(uuid4())
+    store.create(payload, recipe_id)
+    entry = update_item(recipe_id, revision)
+    relay = FakeRelay([entry])
+
+    assert importer.sync_once(store, relay, updates_enabled=updates_enabled) == 1
+    assert relay.acks == [(entry['id'], entry['digest'], 'rejected', expected_failure)]
+    assert store.get(recipe_id)['revision'] == 1
+    assert store.get(recipe_id)['payload'] == payload
+    with store.write() as db:
+        receipt = db.execute('SELECT outcome,failure_code FROM relay_receipts WHERE submission_id=?',
+                             (entry['id'],)).fetchone()
+    assert tuple(receipt) == ('rejected', expected_failure)
+
+
+def test_deleted_recipe_after_share_is_durably_rejected_and_replayed(store):
+    payload = json.loads((ROOT / 'contracts/fixture-v3-synthetic.json').read_text())
+    recipe_id = str(uuid4())
+    untouched_id = str(uuid4())
+    store.create(payload, recipe_id)
+    store.create(payload, untouched_id)
+    entry = update_item(recipe_id, 1)
+
+    # The owner deleted the shared recipe before the queued update reached the importer.
+    store.delete(recipe_id, 1)
+    relay = FakeRelay([entry])
+    assert importer.sync_once(store, relay, updates_enabled=True) == 1
+    assert relay.acks == [(entry['id'], entry['digest'], 'rejected', 'recipe_not_found')]
+    assert store.get(recipe_id) is None
+    assert store.get(untouched_id)['revision'] == 1
+    assert store.get(untouched_id)['payload'] == payload
+
+    with store.write() as db:
+        receipt = db.execute(
+            'SELECT outcome,failure_code,recipe_id FROM relay_receipts WHERE submission_id=?',
+            (entry['id'],),
+        ).fetchone()
+    assert tuple(receipt) == ('rejected', 'recipe_not_found', None)
+
+    # Reprocessing the same relay item returns its terminal receipt without mutation.
+    assert importer.process(store, entry, updates_enabled=True) == (
+        entry['id'], entry['digest'], 'rejected', 'recipe_not_found'
+    )
+    assert store.get(recipe_id) is None
+    assert store.get(untouched_id)['revision'] == 1
+    assert store.get(untouched_id)['payload'] == payload
+
+
+def test_malformed_update_metadata_is_blocked_without_crashing_importer(store):
+    entry = update_item(str(uuid4()), 1)
+    entry['envelope']['recipeId'] = None
+    entry['digest'] = 'a' * 64
+    with pytest.raises(importer.PermanentError, match='cannot be authenticated'):
+        importer.process(store, entry, updates_enabled=True)
+    assert store.list(10, 0) == []

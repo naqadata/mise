@@ -1,6 +1,6 @@
 # Recipe contract schemas and fixtures
 
-`recipe-v1.schema.json`, `recipe-v2.schema.json` and `recipe-v3.schema.json` are the authoritative schemas for their interchange versions. `submission-v1.schema.json` accepts all three payload versions for the existing relay operation. Generate relay validators from these files with `pnpm --filter @mise/relay generate`.
+`recipe-v1.schema.json`, `recipe-v2.schema.json` and `recipe-v3.schema.json` are the authoritative schemas for their interchange versions. `submission-v1.schema.json` remains the create envelope and accepts all three payload versions. `submission-v2.schema.json` is the update envelope; it carries a stable recipe ID, expected revision, schema version, candidate recipe and explicit changed-field mask. Generate relay validators from these files with `pnpm --filter @mise/relay generate`.
 
 The synthetic v2 recipe and envelope fixtures exercise ordered inline quantity references and persistent timer suggestions in the API, importer, and relay validators. The synthetic v3 fixture demonstrates ordered shared instruction groups around a mutually exclusive method block, a default method, method-only ingredients, equipment, timing, and timer suggestions. Repeated references are valid independent mentions, not consumption tracking. Runtime timers are not part of a recipe schema.
 
@@ -8,7 +8,7 @@ The synthetic v2 recipe and envelope fixtures exercise ordered inline quantity r
 
 Deploy compatible API, importer and relay readers before any producer emits v3. The deployment manifest must include each authoritative schema. Do not automatically convert stored v1 or v2 recipes; existing versions round-trip unchanged.
 
-`recipe-v1.schema.json` is the Draft 2020-12 recipe payload schema transcribed from the reviewed MISE-4 research schema. `submission-v1.schema.json` keeps the reviewed envelope fields and composes its payload with those same v1 definitions so `$ref: #/$defs/payload` is resolvable. `fixture-envelope-synthetic.json` is a synthetic submission envelope.
+`recipe-v1.schema.json` is the Draft 2020-12 recipe payload schema transcribed from the reviewed MISE-4 research schema. `submission-v1.schema.json` keeps the reviewed create envelope fields and composes its payload with those same v1 definitions so `$ref: #/$defs/payload` is resolvable. Update payload semantics are validated against the selected versioned recipe schema with owner-private provenance supplied only by the importer from the existing local record. Update digests cover the operation, stable ID, expected revision, ordered changed-field mask and candidate payload. `fixture-envelope-synthetic.json` is a synthetic create submission envelope.
 
 `fixture-synthetic-a.json` is a synthetic schema fixture. Fixtures B and C are sanitized, conversation-derived research excerpts preserved from MISE-4; they are partial examples for structural validation, not complete cooking instructions or approved saves. All examples are test data and carry no live user content or credentials.
 

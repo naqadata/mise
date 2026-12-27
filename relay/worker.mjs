@@ -1,7 +1,8 @@
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 import canonicalize from 'canonicalize';
 import submissionSchema from '../contracts/submission-v1.schema.json' with { type: 'json' };
-import { parseStrictJson, validateEnvelope, canonicalDigest, MAX_JSON_BYTES } from './contract.mjs';
+import submissionV2Schema from '../contracts/submission-v2.schema.json' with { type: 'json' };
+import { parseStrictJson, validateEnvelope, submissionDigest, MAX_JSON_BYTES } from './contract.mjs';
 
 const CAP_COUNT = 500, CAP_BYTES = 32 * 1024 * 1024, CAP_RECORDS = 10000;
 const RETENTION = 30 * 86400, STALE = 7 * 86400, PAGE = 10;
@@ -34,11 +35,14 @@ async function rate(db, scope) {
   return Boolean(row);
 }
 async function cleanup(db, t) { await db.prepare('DELETE FROM submissions WHERE id IN (SELECT id FROM submissions WHERE terminal_at IS NOT NULL AND terminal_at <= ? ORDER BY terminal_at LIMIT 100)').bind(t - RETENTION).run(); }
-async function submit(db, envelope) {
+async function submit(db, envelope, env) {
   let digest;
-  try { validateEnvelope(envelope); digest = canonicalDigest(envelope.payload); } catch { return {error:'invalid submission'}; }
+  try { validateEnvelope(envelope); digest = submissionDigest(envelope); } catch { return {error:'invalid submission'}; }
   envelope.submissionId = envelope.submissionId.toLowerCase();
   const id = envelope.submissionId, policy = envelope.duplicatePolicy;
+  const existing = await db.prepare('SELECT digest,policy,terminal_at,outcome FROM submissions WHERE id=? AND (terminal_at IS NULL OR terminal_at>?)').bind(id,now()-RETENTION).first();
+  if (existing) return existing.digest===digest && existing.policy===policy ? {id,digest,state:existing.terminal_at===null?'queued':existing.outcome} : {error:'conflict',status:409};
+  if (envelope.operation === 'update' && !updatesEnabled(env)) return {error:'recipe updates are disabled'};
   const serialized = JSON.stringify(envelope), bytes = Buffer.byteLength(serialized), t = now();
   await cleanup(db, t);
   await db.prepare('DELETE FROM submissions WHERE id=? AND terminal_at IS NOT NULL AND terminal_at<=?').bind(id,t-RETENTION).run();
@@ -52,27 +56,49 @@ async function submit(db, envelope) {
   if (row.digest !== digest || row.policy !== policy) return { error: 'conflict', status: 409 };
   return { id, digest, state: row.terminal_at === null ? 'queued' : row.outcome };
 }
+function updatesEnabled(env) { return env?.RECIPE_UPDATES_ENABLED === true || env?.RECIPE_UPDATES_ENABLED === 'true'; }
+function envelopeFromToolArgs(args, includeToken = false) {
+  if (!args || typeof args !== 'object' || Array.isArray(args)) throw new Error('invalid tool arguments');
+  const keys = Object.keys(args).sort().join(',');
+  const createKeys = includeToken ? 'duplicatePolicy,payload,previewToken,submissionId' : 'duplicatePolicy,payload,submissionId';
+  const updateKeys = includeToken
+    ? 'changedFields,duplicatePolicy,expectedRevision,operation,payload,previewToken,recipeId,submissionId'
+    : 'changedFields,duplicatePolicy,expectedRevision,operation,payload,recipeId,submissionId';
+  if (keys === createKeys) return {submissionId:args.submissionId,duplicatePolicy:args.duplicatePolicy,payload:args.payload,...(includeToken?{previewToken:args.previewToken}:{})};
+  if (keys === updateKeys && args.operation === 'update') return {
+    submissionId:args.submissionId,duplicatePolicy:args.duplicatePolicy,operation:'update',recipeId:args.recipeId,
+    expectedRevision:args.expectedRevision,changedFields:args.changedFields,payload:args.payload,
+    ...(includeToken?{previewToken:args.previewToken}:{})
+  };
+  throw new Error('invalid tool arguments');
+}
 function tokenHash(value) { return createHash('sha256').update(value).digest('hex'); }
-async function preview(db, envelope) {
+async function preview(db, args, env) {
+  const supplied = envelopeFromToolArgs(args);
+  const envelope = supplied;
   validateEnvelope(envelope);
-  const id = envelope.submissionId.toLowerCase(), digest = canonicalDigest(envelope.payload), policy = envelope.duplicatePolicy;
+  if (envelope.operation === 'update' && !updatesEnabled(env)) return {error:'recipe updates are disabled'};
+  const id = envelope.submissionId.toLowerCase(), digest = submissionDigest(envelope), policy = envelope.duplicatePolicy;
   const previewToken = randomBytes(32).toString('hex'), expiresAt = now() + PREVIEW_VALIDITY;
   await db.prepare('DELETE FROM preview_tokens WHERE expires_at < ?').bind(now()).run();
   await db.prepare('INSERT INTO preview_tokens (id,token_hash,digest,policy,expires_at) VALUES (?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET token_hash=excluded.token_hash,digest=excluded.digest,policy=excluded.policy,expires_at=excluded.expires_at')
     .bind(id,tokenHash(previewToken),digest,policy,expiresAt).run();
-  return {submissionId:id,digest,duplicatePolicy:policy,payload:envelope.payload,previewToken,previewExpiresAt:expiresAt,approvalRequired:true,queued:false};
+  return {submissionId:id,digest,duplicatePolicy:policy,...(envelope.operation==='update'?{operation:'update',recipeId:envelope.recipeId,expectedRevision:envelope.expectedRevision,changedFields:envelope.changedFields}:{}),payload:envelope.payload,previewToken,previewExpiresAt:expiresAt,approvalRequired:true,queued:false};
 }
-async function submitPreview(db, args) {
-  if (!args || Object.keys(args).sort().join(',') !== 'duplicatePolicy,payload,previewToken,submissionId' || typeof args.previewToken !== 'string' || !/^[a-f0-9]{64}$/.test(args.previewToken)) return {error:'preview token required'};
-  const {previewToken,...envelope}=args;
+async function submitPreview(db, args, env) {
+  if (!args || typeof args.previewToken !== 'string' || !/^[a-f0-9]{64}$/.test(args.previewToken)) return {error:'preview token required'};
+  const previewToken=args.previewToken;
+  let envelope;
+  try { envelope = envelopeFromToolArgs(args,true); delete envelope.previewToken; } catch { return {error:'invalid submission'}; }
   try { validateEnvelope(envelope); } catch { return {error:'invalid submission'}; }
   envelope.submissionId=envelope.submissionId.toLowerCase();
-  const digest=canonicalDigest(envelope.payload), id=envelope.submissionId, policy=envelope.duplicatePolicy;
+  const digest=submissionDigest(envelope), id=envelope.submissionId, policy=envelope.duplicatePolicy;
   const existing=await db.prepare('SELECT digest,policy,terminal_at,outcome FROM submissions WHERE id=? AND (terminal_at IS NULL OR terminal_at>?)').bind(id,now()-RETENTION).first();
   if (existing) return existing.digest===digest && existing.policy===policy ? {id,digest,state:existing.terminal_at===null?'queued':existing.outcome} : {error:'conflict',status:409};
+  if (envelope.operation === 'update' && !updatesEnabled(env)) return {error:'recipe updates are disabled'};
   const row=await db.prepare('SELECT token_hash,digest,policy,expires_at FROM preview_tokens WHERE id=?').bind(id).first();
   if (!row || row.expires_at < now() || row.digest!==digest || row.policy!==policy || !timingSafeEqual(Buffer.from(row.token_hash),Buffer.from(tokenHash(previewToken)))) return {error:'preview token invalid or expired'};
-  const result=await submit(db,envelope);
+  const result=await submit(db,envelope,env);
   if (result.state==='queued') await db.prepare('DELETE FROM preview_tokens WHERE id=? AND token_hash=?').bind(id,row.token_hash).run();
   return result;
 }
@@ -84,25 +110,25 @@ async function mcp(req, env) {
   let result;
   if (rpc.method === 'server/discover') result = {supportedVersions:['2026-07-28'],capabilities:{tools:{}}};
   else if (rpc.method === 'tools/list') result = {tools:[
-    {name:'schema',description:'Return the current Mise recipe submission schema and byte limit. Call before extraction when uncertain.',inputSchema:{type:'object',additionalProperties:false,properties:{}}},
-    {name:'preview',description:'Validate and return a recipe snapshot and short-lived preview token bound to its submission ID, duplicate policy and digest. This does not queue or save recipe content; it stores only bounded-lived token metadata. Extract only the latest agreed recipe from the current conversation; omit unknown facts. Dry ingredients use grams and liquids use US volume only when the source supports that unit. Never infer density conversions. Ask about material missing facts. Preview does not check the home cookbook; the home importer performs authoritative duplicate detection. Call submit only after the user explicitly approves this exact preview. The token proves a server preview occurred, not human approval.',inputSchema:{type:'object',additionalProperties:false,properties:{submissionId:{type:'string',format:'uuid'},duplicatePolicy:{enum:['review','allow_identical']},payload:{type:'object'}},required:['submissionId','duplicatePolicy','payload']}},
-    {name:'submit',description:'Queue an exact previewed snapshot only after explicit user approval of that snapshot. Pass the same submissionId, duplicatePolicy, payload and previewToken returned by preview. Do not revise content between preview and approval. Default duplicatePolicy to review. Platform confirmation must remain enabled. The token does not prove human approval. Matching retries for an already accepted submission return the existing idempotent receipt.',inputSchema:{type:'object',additionalProperties:false,properties:{submissionId:{type:'string',format:'uuid'},duplicatePolicy:{enum:['review','allow_identical']},payload:{type:'object'},previewToken:{type:'string',pattern:'^[a-f0-9]{64}$'}},required:['submissionId','duplicatePolicy','payload','previewToken']}},
+    {name:'schema',description:'Return supported recipe and submission schema versions, create and update envelopes, whether confirmed recipe updates are enabled, and the byte limit. Call before extraction when uncertain.',inputSchema:{type:'object',additionalProperties:false,properties:{}}},
+    {name:'preview',description:'Validate a new recipe or a proposed update and return the exact request snapshot and short-lived token. Preview never queues or changes recipes. For creates, extract only the latest agreed recipe from the current conversation and omit unknown facts. Dry ingredients use grams and liquids use US volume only when the source supports that unit; never infer density conversions. Ask about materially missing facts. Default duplicatePolicy to review. Platform confirmation must remain enabled; call submit only after the owner explicitly approves this exact preview. For updates, use only a current user-shared handoff; set operation to update and include its stable recipe ID, expected revision and schema version. changedFields must name only fields the owner explicitly asked to change; omission preserves saved fields and naming a field absent from the candidate explicitly clears it. No remote retrieval is performed. Preview does not read the cookbook; the outbound importer applies the expected-revision check.',inputSchema:{type:'object',additionalProperties:false,properties:{submissionId:{type:'string',format:'uuid'},duplicatePolicy:{enum:['review','allow_identical']},payload:{type:'object'},operation:{enum:['update']},recipeId:{type:'string',format:'uuid'},expectedRevision:{type:'integer',minimum:1},changedFields:{type:'array',items:{type:'string'}}},required:['submissionId','duplicatePolicy','payload']}},
+    {name:'submit',description:'Queue an exact previewed create or update only after explicit owner approval of that exact snapshot. For creates, preserve source ingredient measurements where possible; dry ingredients use grams and liquids use US volume only when the source supports that unit. Never infer density conversions or invent materially missing facts. Default duplicatePolicy to review. Platform confirmation must remain enabled. Pass exactly the same operation, stable ID, expected revision, changed fields, payload, submission ID and duplicate policy returned by preview, plus its previewToken; never revise content between preview and approval. The token proves a server preview occurred, not human approval. Updates are owner-authenticated and applied by the outbound importer only when the shared revision still matches. A stale update is rejected and requires a fresh share; it is never rebased automatically. Matching retries are idempotent.',inputSchema:{type:'object',additionalProperties:false,properties:{submissionId:{type:'string',format:'uuid'},duplicatePolicy:{enum:['review','allow_identical']},payload:{type:'object'},previewToken:{type:'string',pattern:'^[a-f0-9]{64}$'},operation:{enum:['update']},recipeId:{type:'string',format:'uuid'},expectedRevision:{type:'integer',minimum:1},changedFields:{type:'array',items:{type:'string'}}},required:['submissionId','duplicatePolicy','payload','previewToken']}},
     {name:'receipt_status',description:'Read the state for a submission previously sent by this owner. Returns queued, imported, review, rejected, or not found without returning recipe content.',inputSchema:{type:'object',additionalProperties:false,properties:{id:{type:'string',format:'uuid'}},required:['id']}},
   ]};
   else if (rpc.method === 'tools/call') {
     const args = rpc.params?.arguments, name = rpc.params?.name; let value;
     try {
       if (name === 'preview') {
-        value=await preview(env.DB,args);
+        value=await preview(env.DB,args,env);
       }
       else if (name === 'submit') {
-        value=await submitPreview(env.DB,args);
+        value=await submitPreview(env.DB,args,env);
       }
       else if (name === 'receipt_status' && args && Object.keys(args).length === 1 && typeof args.id === 'string' && uuidPattern.test(args.id.toLowerCase())) {
-        const row = await env.DB.prepare('SELECT digest,created,terminal_at,outcome FROM submissions WHERE id = ? AND (terminal_at IS NULL OR terminal_at > ?)').bind(args.id.toLowerCase(),now()-RETENTION).first();
-        value = row ? {state:row.terminal_at === null ? 'queued' : row.outcome, digest:row.digest, stale:row.terminal_at === null && row.created <= now()-STALE} : {error:'not found'};
+        const row = await env.DB.prepare('SELECT digest,created,terminal_at,outcome,failure_code FROM submissions WHERE id = ? AND (terminal_at IS NULL OR terminal_at > ?)').bind(args.id.toLowerCase(),now()-RETENTION).first();
+        value = row ? {state:row.terminal_at === null ? 'queued' : row.outcome, digest:row.digest, stale:row.terminal_at === null && row.created <= now()-STALE,...(row.failure_code?{failureCode:row.failure_code}:{})} : {error:'not found'};
       }
-      else if (name === 'schema' && args && Object.keys(args).length === 0) value = {schemaVersion:3, supportedVersions:[1,2,3], envelope:submissionSchema, maxBytes:MAX_JSON_BYTES};
+      else if (name === 'schema' && args && Object.keys(args).length === 0) value = {schemaVersion:3, supportedVersions:[1,2,3], submissionVersions:[1,2], envelope:submissionSchema, updateEnvelope:submissionV2Schema, recipeUpdatesEnabled:updatesEnabled(env), maxBytes:MAX_JSON_BYTES};
       else value = {error:'invalid operation'};
     } catch { value = {error:'unavailable'}; }
     result = {content:[{type:'text',text:JSON.stringify(value)}],isError:Boolean(value.error)};
@@ -127,12 +153,14 @@ export default { async fetch(req,env) {
     }
     if (url.pathname === '/api/importer/ack' && req.method === 'POST') {
       let data; try { data = await body(req,4096); } catch { return json({error:'invalid request'},400); }
-      if (!data || Object.keys(data).sort().join(',') !== 'digest,id,outcome' || typeof data.id !== 'string' || !uuidPattern.test(data.id.toLowerCase()) || typeof data.digest !== 'string' || !digestPattern.test(data.digest) || !['imported','review','rejected'].includes(data.outcome)) return json({error:'invalid request'},400);
+      const keys=data && Object.keys(data).sort().join(',');
+      if (!data || !['digest,id,outcome','digest,failureCode,id,outcome'].includes(keys) || typeof data.id !== 'string' || !uuidPattern.test(data.id.toLowerCase()) || typeof data.digest !== 'string' || !digestPattern.test(data.digest) || !['imported','review','rejected'].includes(data.outcome) || (data.failureCode!==undefined && (!['invalid_submission','updates_disabled','recipe_not_found','stale_revision','schema_version_conflict','invalid_update'].includes(data.failureCode) || data.outcome!=='rejected'))) return json({error:'invalid request'},400);
       const id = data.id.toLowerCase(), t = now();
-      await env.DB.prepare('UPDATE submissions SET envelope=NULL,bytes=0,terminal_at=?,outcome=? WHERE id=? AND digest=? AND terminal_at IS NULL').bind(t,data.outcome,id,data.digest).run();
-      const row = await env.DB.prepare('SELECT digest,outcome,terminal_at FROM submissions WHERE id=? AND (terminal_at IS NULL OR terminal_at>?)').bind(id,t-RETENTION).first();
+      const failureCode=data.failureCode??null;
+      await env.DB.prepare('UPDATE submissions SET envelope=NULL,bytes=0,terminal_at=?,outcome=?,failure_code=? WHERE id=? AND digest=? AND terminal_at IS NULL').bind(t,data.outcome,failureCode,id,data.digest).run();
+      const row = await env.DB.prepare('SELECT digest,outcome,terminal_at,failure_code FROM submissions WHERE id=? AND (terminal_at IS NULL OR terminal_at>?)').bind(id,t-RETENTION).first();
       if (!row) return json({error:'not found'},404);
-      if (row.digest !== data.digest || row.outcome !== data.outcome || row.terminal_at === null) return json({error:'conflict'},409);
+      if (row.digest !== data.digest || row.outcome !== data.outcome || row.terminal_at === null || row.failure_code !== failureCode) return json({error:'conflict'},409);
       return json({state:row.outcome});
     }
     return json({error:'not found'},404);

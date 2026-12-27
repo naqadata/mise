@@ -5,11 +5,12 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import worker from './worker.mjs';
-import { canonicalDigest } from './contract.mjs';
+import { canonicalDigest, submissionDigest } from './contract.mjs';
 const fixture = JSON.parse(readFileSync(new URL('../contracts/fixture-envelope-synthetic.json',import.meta.url)));
 const fixtureV2 = JSON.parse(readFileSync(new URL('../contracts/fixture-envelope-v2-synthetic.json',import.meta.url)));
+const updateFixture = JSON.parse(readFileSync(new URL('../contracts/fixture-envelope-update-synthetic.json',import.meta.url)));
 function database(path = ':memory:', initialize = true) {
- const sql = new DatabaseSync(path); if (initialize) for (const file of ['0000_overrated_ultron.sql','0001_fair_silver_surfer.sql','0002_lovely_masked_marvel.sql','0003_remove_relay_requests.sql']) sql.exec(readFileSync(new URL(`./drizzle/${file}`,import.meta.url),'utf8'));
+ const sql = new DatabaseSync(path); if (initialize) for (const file of ['0000_overrated_ultron.sql','0001_fair_silver_surfer.sql','0002_lovely_masked_marvel.sql','0003_remove_relay_requests.sql','0004_update_failure_code.sql']) sql.exec(readFileSync(new URL(`./drizzle/${file}`,import.meta.url),'utf8'));
  return { sql, prepare(query) { return {bind(...args) { const stmt=sql.prepare(query); return {async run(){return stmt.run(...args)},async first(){return stmt.get(...args) ?? null},async all(){return {results:stmt.all(...args)}}};}};}};
 }
 const token='a'.repeat(64), headers={'content-type':'application/json','oai-authenticated-user-id':'owner'};
@@ -41,9 +42,49 @@ test('v2 exact preview approval queues and returns the unchanged payload to the 
  const polled=await worker.fetch(request('/api/importer/pending','GET',undefined,{'x-mise-importer-token':token}),env);
  assert.deepEqual((await polled.json()).items[0].envelope.payload,fixtureV2.payload);
 });
+test('confirmed update keeps the four tools, is disabled by default, and binds stale-safe metadata',async()=>{
+ const DB=database(),env={DB,OWNER_ID:'owner',IMPORTER_TOKEN:token};
+ const names=(await (await worker.fetch(request('/mcp','POST',{jsonrpc:'2.0',id:1,method:'tools/list'},headers),env)).json()).result.tools.map(t=>t.name);
+ assert.deepEqual(names,['schema','preview','submit','receipt_status']);
+ const update={submissionId:'123e4567-e89b-42d3-a456-426614174101',duplicatePolicy:'review',operation:'update',recipeId:'123e4567-e89b-42d3-a456-426614174102',expectedRevision:7,changedFields:['title'],payload:{schemaVersion:1,recipe:structuredClone(fixture.payload.recipe)}};
+ update.payload.recipe.title='Updated synthetic title';
+ assert.equal(JSON.parse((await rpc(env,'schema',{})).body.result.content[0].text).recipeUpdatesEnabled,false);
+ assert.equal(JSON.parse((await rpc(env,'preview',update)).body.result.content[0].text).error,'recipe updates are disabled');
+ assert.equal(DB.sql.prepare('SELECT count(*) AS n FROM preview_tokens').get().n,0);
+
+ env.RECIPE_UPDATES_ENABLED='true';
+ const snapshot=JSON.parse((await rpc(env,'preview',update)).body.result.content[0].text);
+ assert.equal(snapshot.operation,'update'); assert.equal(snapshot.recipeId,update.recipeId); assert.equal(snapshot.expectedRevision,7);
+ const changed=structuredClone(update); changed.expectedRevision=8;
+ assert.equal(JSON.parse((await rpc(env,'submit',{...changed,previewToken:snapshot.previewToken})).body.result.content[0].text).error,'preview token invalid or expired');
+ const submitted=JSON.parse((await rpc(env,'submit',{...update,previewToken:snapshot.previewToken})).body.result.content[0].text);
+ assert.equal(submitted.state,'queued');
+ const pending=await worker.fetch(request('/api/importer/pending','GET',undefined,{'x-mise-importer-token':token}),env);
+ assert.equal((await pending.json()).items[0].envelope.operation,'update');
+ const machine={'content-type':'application/json','x-mise-importer-token':token};
+ const ack=await worker.fetch(request('/api/importer/ack','POST',{id:submitted.id,digest:submitted.digest,outcome:'rejected',failureCode:'stale_revision'},machine),env);
+ assert.equal(ack.status,200);
+ const receipt=JSON.parse((await rpc(env,'receipt_status',{id:submitted.id})).body.result.content[0].text);
+ assert.equal(receipt.state,'rejected'); assert.equal(receipt.failureCode,'stale_revision');
+ assert.equal((await worker.fetch(request('/api/importer/ack','POST',{id:submitted.id,digest:submitted.digest,outcome:'rejected',failureCode:'wrong'},machine),env)).status,400);
+});
+test('shared update fixture validates and binds its complete revision and field mask',async()=>{
+ assert.equal(submissionDigest(updateFixture),'f83f72247130fe5443b1b8b8d12c657c7c44f9a555d6377e20ac1957e0b16cf6');
+ const DB=database(),env={DB,OWNER_ID:'owner',IMPORTER_TOKEN:token,RECIPE_UPDATES_ENABLED:'true'};
+ const snapshot=JSON.parse((await rpc(env,'preview',updateFixture)).body.result.content[0].text);
+ assert.equal(snapshot.recipeId,updateFixture.recipeId);
+ assert.equal(snapshot.expectedRevision,updateFixture.expectedRevision);
+ assert.deepEqual(snapshot.changedFields,updateFixture.changedFields);
+ const pending=JSON.parse((await rpc(env,'submit',{...updateFixture,previewToken:snapshot.previewToken})).body.result.content[0].text);
+ const rows=await worker.fetch(request('/api/importer/pending','GET',undefined,{'x-mise-importer-token':token}),env);
+ assert.deepEqual((await rows.json()).items[0].envelope,updateFixture);
+ const malformed=structuredClone(updateFixture); malformed.changedFields=['provenance']; malformed.submissionId='123e4567-e89b-42d3-a456-426614174203';
+ assert.equal(JSON.parse((await rpc(env,'preview',malformed)).body.result.content[0].text).error,'unavailable');
+ assert.equal(pending.state,'queued');
+});
 test('receipt cap reserves acknowledgement capacity',async()=>{
  const DB=database(),env={DB,OWNER_ID:'owner',IMPORTER_TOKEN:token}; let a=await rpc(env,'submit',fixture), receipt=JSON.parse(a.body.result.content[0].text);
- const insert=DB.sql.prepare('INSERT INTO submissions VALUES (?,?,?,?,?,?,?,?)');
+ const insert=DB.sql.prepare('INSERT INTO submissions (id,digest,policy,envelope,bytes,created,terminal_at,outcome) VALUES (?,?,?,?,?,?,?,?)');
  for(let i=0;i<9999;i++) insert.run(`old-${i}`,'d','review',null,0,0,Math.floor(Date.now()/1000),'imported');
  let next=structuredClone(fixture);next.submissionId='123e4567-e89b-42d3-a456-426614174001';
  assert.equal(JSON.parse((await rpc(env,'submit',next)).body.result.content[0].text).error,'capacity');
@@ -65,7 +106,7 @@ test('rate limiting applies before expensive operations',async()=>{
 test('pending count cap preserves replay and existing acknowledgement',async()=>{
  const DB=database(),env={DB,OWNER_ID:'owner',IMPORTER_TOKEN:token};
  const receipt=JSON.parse((await rpc(env,'submit',fixture)).body.result.content[0].text);
- const insert=DB.sql.prepare('INSERT INTO submissions VALUES (?,?,?,?,?,?,?,?)');
+ const insert=DB.sql.prepare('INSERT INTO submissions (id,digest,policy,envelope,bytes,created,terminal_at,outcome) VALUES (?,?,?,?,?,?,?,?)');
  for(let i=0;i<499;i++) insert.run(`pending-${i}`,'d','review','{}',2,1,null,null);
  let next=structuredClone(fixture);next.submissionId='123e4567-e89b-42d3-a456-426614174002';
  assert.equal(JSON.parse((await rpc(env,'submit',next)).body.result.content[0].text).error,'capacity');
@@ -74,7 +115,7 @@ test('pending count cap preserves replay and existing acknowledgement',async()=>
 });
 test('pending byte cap prevents admission',async()=>{
  const DB=database(),env={DB,OWNER_ID:'owner',IMPORTER_TOKEN:token};
- DB.sql.prepare('INSERT INTO submissions VALUES (?,?,?,?,?,?,?,?)').run('large','d','review','{}',32*1024*1024,1,null,null);
+ DB.sql.prepare('INSERT INTO submissions (id,digest,policy,envelope,bytes,created,terminal_at,outcome) VALUES (?,?,?,?,?,?,?,?)').run('large','d','review','{}',32*1024*1024,1,null,null);
  assert.equal(JSON.parse((await rpc(env,'submit',fixture)).body.result.content[0].text).error,'capacity');
 });
 
@@ -114,7 +155,7 @@ test('MCP transport accepts a near-limit envelope and rejects an oversized envel
 
 test('concurrent distinct submissions compete for the final pending slot',async()=>{
  const DB=database(),env={DB,OWNER_ID:'owner',IMPORTER_TOKEN:token};
- const insert=DB.sql.prepare('INSERT INTO submissions VALUES (?,?,?,?,?,?,?,?)');
+ const insert=DB.sql.prepare('INSERT INTO submissions (id,digest,policy,envelope,bytes,created,terminal_at,outcome) VALUES (?,?,?,?,?,?,?,?)');
  for(let i=0;i<499;i++) insert.run(`pending-${i}`,'d','review','{}',2,1,null,null);
  const a=structuredClone(fixture),b=structuredClone(fixture);
  a.submissionId='123e4567-e89b-42d3-a456-426614174004';
@@ -143,7 +184,7 @@ test('stale warning and polling order are deterministic',async()=>{
  assert.equal(JSON.parse((await rpc(env,'receipt_status',{id:receipt.id})).body.result.content[0].text).stale,false);
  DB.sql.prepare('UPDATE submissions SET created=? WHERE id=?').run(current-7*86400,receipt.id);
  assert.equal(JSON.parse((await rpc(env,'receipt_status',{id:receipt.id})).body.result.content[0].text).stale,true);
- const insert=DB.sql.prepare('INSERT INTO submissions VALUES (?,?,?,?,?,?,?,?)');
+ const insert=DB.sql.prepare('INSERT INTO submissions (id,digest,policy,envelope,bytes,created,terminal_at,outcome) VALUES (?,?,?,?,?,?,?,?)');
  insert.run('order-b','d','review','{}',2,1,null,null);
  insert.run('order-a','d','review','{}',2,1,null,null);
  const res=await worker.fetch(request('/api/importer/pending','GET',undefined,{'x-mise-importer-token':token}),env);
@@ -176,7 +217,7 @@ test('malformed and oversized MCP and acknowledgement requests are rejected',asy
 
 test('bounded offset allows progressing past unacknowledgeable oldest items',async()=>{
  const DB=database(),env={DB,OWNER_ID:'owner',IMPORTER_TOKEN:token};
- const insert=DB.sql.prepare('INSERT INTO submissions VALUES (?,?,?,?,?,?,?,?)');
+ const insert=DB.sql.prepare('INSERT INTO submissions (id,digest,policy,envelope,bytes,created,terminal_at,outcome) VALUES (?,?,?,?,?,?,?,?)');
  for(let i=0;i<12;i++) insert.run(`pending-${String(i).padStart(2,'0')}`,'d','review','{}',2,1,null,null);
  const auth={'x-mise-importer-token':token};
  const response=await worker.fetch(request('/api/importer/pending?offset=10','GET',undefined,auth),env);
@@ -191,7 +232,25 @@ test('MCP preview is read-only and submit requires the exact approved digest',as
  const list=await worker.fetch(request('/mcp','POST',{jsonrpc:'2.0',id:1,method:'tools/list'},headers),env);
  const tools=(await list.json()).result.tools;
  assert.deepEqual(tools.map(t=>t.name),['schema','preview','submit','receipt_status']);
- assert.match(tools.find(t=>t.name==='preview').description,/does not queue or save recipe content/i);
+ assert.match(tools.find(t=>t.name==='schema').description,/whether confirmed recipe updates are enabled/i);
+ const previewDescription=tools.find(t=>t.name==='preview').description;
+ const submitDescription=tools.find(t=>t.name==='submit').description;
+ for(const description of [previewDescription,submitDescription]) {
+  assert.match(description,/Dry ingredients use grams/i);
+  assert.match(description,/never infer density conversions/i);
+  assert.match(description,/Default duplicatePolicy to review/i);
+  assert.match(description,/Platform confirmation must remain enabled/i);
+ }
+ assert.match(previewDescription,/Ask about materially missing facts/i);
+ assert.match(previewDescription,/explicitly approves this exact preview/i);
+ assert.match(submitDescription,/explicit owner approval of that exact snapshot/i);
+ assert.match(tools.find(t=>t.name==='preview').description,/never queues or changes recipes/i);
+ const previewSchema=tools.find(t=>t.name==='preview').inputSchema;
+ const submitSchema=tools.find(t=>t.name==='submit').inputSchema;
+ assert.equal(previewSchema.type,'object'); assert.equal(submitSchema.type,'object');
+ assert.deepEqual(previewSchema.properties.operation.enum,['update']);
+ assert.deepEqual(submitSchema.properties.operation.enum,['update']);
+ assert.equal('oneOf' in previewSchema,false); assert.equal('oneOf' in submitSchema,false);
  const envelope=structuredClone(fixture);
  const preview=await rpc(env,'preview',envelope);
  const snapshot=JSON.parse(preview.body.result.content[0].text);
@@ -211,8 +270,9 @@ test('MCP preview is read-only and submit requires the exact approved digest',as
 test('submit requires a server preview token bound to ID, policy and payload',async()=>{
  const DB=database(),env={DB,OWNER_ID:'owner',IMPORTER_TOKEN:token};
  const envelope=structuredClone(fixture),digest=canonicalDigest(envelope.payload);
- const bypass=await rpc(env,'submit',{...envelope,expectedDigest:digest});
- assert.equal(JSON.parse(bypass.body.result.content[0].text).error,'preview token required');
+ const bypassResponse=await worker.fetch(request('/mcp','POST',{jsonrpc:'2.0',id:1,method:'tools/call',params:{name:'submit',arguments:{...envelope,expectedDigest:digest}}},headers),env);
+ const bypass=await bypassResponse.json();
+ assert.equal(JSON.parse(bypass.result.content[0].text).error,'preview token required');
  const first=JSON.parse((await rpc(env,'preview',envelope)).body.result.content[0].text);
  const changedPolicy={...envelope,duplicatePolicy:envelope.duplicatePolicy==='review'?'allow_identical':'review'};
  assert.equal(JSON.parse((await rpc(env,'submit',{...changedPolicy,previewToken:first.previewToken})).body.result.content[0].text).error,'preview token invalid or expired');
@@ -253,9 +313,10 @@ test('obsolete worker routes are unavailable and migration preserves submissions
  DB.sql.prepare('INSERT INTO submissions(id,digest,policy,envelope,bytes,created,terminal_at,outcome) VALUES (?,?,?,?,?,?,?,?)')
   .run('receipt-id','b'.repeat(64),'review',null,0,1,2,'imported');
  DB.sql.exec(readFileSync(new URL('./drizzle/0003_remove_relay_requests.sql',import.meta.url),'utf8'));
+ DB.sql.exec(readFileSync(new URL('./drizzle/0004_update_failure_code.sql',import.meta.url),'utf8'));
  assert.equal(DB.sql.prepare("SELECT count(*) AS n FROM sqlite_master WHERE type='table' AND name='relay_requests'").get().n,0);
- assert.deepEqual(DB.sql.prepare('SELECT id,terminal_at,outcome FROM submissions ORDER BY id').all().map(row=>({...row})),[
-  {id:'pending-id',terminal_at:null,outcome:null},{id:'receipt-id',terminal_at:2,outcome:'imported'}
+ assert.deepEqual(DB.sql.prepare('SELECT id,terminal_at,outcome,failure_code FROM submissions ORDER BY id').all().map(row=>({...row})),[
+  {id:'pending-id',terminal_at:null,outcome:null,failure_code:null},{id:'receipt-id',terminal_at:2,outcome:'imported',failure_code:null}
  ]);
  const env={DB,OWNER_ID:'owner',IMPORTER_TOKEN:token};
  const tools=await (await worker.fetch(request('/mcp','POST',{jsonrpc:'2.0',id:1,method:'tools/list',params:{}},headers),env)).json();
