@@ -3,10 +3,13 @@ import { formatInlineQuantity, formatIngredient, formatTargetInput, identityScal
 import { projectRecipeMethod, recipeMethods, type RecipeWithMethods } from '@mise/core/recipe-projection';
 import { router, useLocalSearchParams } from 'expo-router';
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { File, Paths } from 'expo-file-system';
+import * as Sharing from 'expo-sharing';
 import { Image, Pressable, ScrollView, StyleSheet, Text, TextInput, View, type ScrollViewInstance } from 'react-native';
 import { AppState, Page } from '../../components/AppState';
 import { useFavorites } from '../../cookbook/FavoritesProvider';
 import { getRecipe, type Recipe, type RecipeInstructionGroup, type RecipeRecord, type RecipeStep } from '../../cookbook/cookbookApi';
+import { createRecipeShareFileName, createRecipeShareJson } from '../../cookbook/recipeSharing';
 import { useSettings } from '../../settings/SettingsProvider';
 
 function methodKey(id: string) { return `mise.cookMethods.v1.${encodeURIComponent(id)}`; }
@@ -84,6 +87,8 @@ export default function RecipeDetailScreen() {
   const [methodSaveError, setMethodSaveError] = useState(false);
   const [targetServings, setTargetServings] = useState('');
   const [photoFailed, setPhotoFailed] = useState(false);
+  const [sharing, setSharing] = useState(false);
+  const [shareError, setShareError] = useState('');
   const scrollViewRef = useRef<ScrollViewInstance>(null);
   const sectionOffsets = useRef({ ingredients: 0, instructions: 0 });
   const sectionReadOffsets = useRef({ ingredients: 0, instructions: 0 });
@@ -169,6 +174,32 @@ export default function RecipeDetailScreen() {
     await save;
   }
 
+  async function shareRecipe() {
+    if (sharing) return;
+    setSharing(true);
+    setShareError('');
+    let file: File | null = null;
+    try {
+      // Re-read at handoff time. A stale detail screen or unavailable API must not
+      // send an old revision to a recipient.
+      const current = await getRecipe(id);
+      if (!(await Sharing.isAvailableAsync())) throw new Error('File sharing is unavailable on this device.');
+      file = new File(Paths.cache, createRecipeShareFileName(current));
+      if (file.exists) file.delete();
+      file.create();
+      await file.write(createRecipeShareJson(current));
+      await Sharing.shareAsync(file.uri, {
+        mimeType: 'application/json',
+        dialogTitle: `Share ${current.payload.recipe.title}`,
+      });
+    } catch (reason) {
+      setShareError(reason instanceof Error ? reason.message : 'The recipe could not be shared. Check the connection and try again.');
+    } finally {
+      try { if (file?.exists) file.delete(); } catch { /* The app-private cache is cleared by Android if cleanup is unavailable. */ }
+      setSharing(false);
+    }
+  }
+
   if (loading && !record) return <Page title="Recipe" description="Loading the selected recipe."><AppState kind="loading" title="Loading recipe" description="Reading the canonical recipe from your private cookbook." /></Page>;
   if (error || !record || !recipe) return <Page title="Recipe unavailable" description="Return to your cookbook or retry the request."><AppState kind="error" title="Recipe unavailable" description={error || 'This recipe could not be loaded.'} actionLabel="Try again" onAction={() => setRetryCount((count) => count + 1)} /><Pressable accessibilityRole="button" onPress={goBack} style={[styles.backButton, { borderColor: colors.divider }]}><Text style={{ color: colors.action, fontWeight: '700' }}>Back to cookbook</Text></Pressable></Page>;
 
@@ -216,6 +247,10 @@ export default function RecipeDetailScreen() {
       <Pressable accessibilityRole="button" onPress={() => router.push({ pathname: '/session/[id]', params: { id, targetServings } })} style={[styles.startCooking, { backgroundColor: colors.action }]}>
         <Text style={{ color: colors.onAction, fontWeight: '700', fontSize: 16 }}>Start or resume cooking</Text>
       </Pressable>
+      <Pressable accessibilityRole="button" accessibilityState={{ disabled: sharing }} disabled={sharing} onPress={() => { void shareRecipe(); }} style={[styles.shareButton, { borderColor: colors.divider, backgroundColor: colors.surface, opacity: sharing ? 0.6 : 1 }]}>
+        <Text style={{ color: colors.action, fontWeight: '700' }}>{sharing ? 'Preparing recipe…' : 'Edit with ChatGPT'}</Text>
+      </Pressable>
+      {shareError ? <AppState kind="error" title="Recipe was not shared" description={shareError} actionLabel="Try again" onAction={() => { void shareRecipe(); }} /> : null}
       {favorites.loadError && <AppState kind="error" title="Favorite choices could not be read" description="Favorite changes are paused to protect saved choices. Retry loading before making changes." actionLabel="Retry loading favorites" onAction={favorites.retryLoad} />}
       {favorites.saveError && <AppState kind="error" title="Favorite could not be saved" description="Your current choice is active for this session." actionLabel="Retry saving favorite" onAction={favorites.retrySave} />}
       {methodSaveError && <AppState kind="error" title="Cooking method could not be saved" description="Your selected method is still active for this view." actionLabel="Retry saving method" onAction={saveMethodAgain} />}
@@ -293,6 +328,7 @@ const styles = StyleSheet.create({
   sectionJumpButton: { minHeight: 44, justifyContent: 'center', borderWidth: 1, borderRadius: 9, paddingHorizontal: 14 },
   favoriteButton: { minHeight: 44, justifyContent: 'center', borderRadius: 10, paddingHorizontal: 14 },
   startCooking: { minHeight: 48, alignSelf: 'flex-start', justifyContent: 'center', paddingHorizontal: 16, borderRadius: 10 },
+  shareButton: { minHeight: 44, alignSelf: 'flex-start', justifyContent: 'center', borderWidth: 1, borderRadius: 10, paddingHorizontal: 14 },
   meta: { fontSize: 14 },
   photo: { width: '100%', height: 220, borderRadius: 14, backgroundColor: '#d5d5cd' },
   description: { fontSize: 16, lineHeight: 24 },

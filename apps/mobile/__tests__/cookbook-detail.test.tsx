@@ -18,7 +18,7 @@ beforeEach(async () => {
   await AsyncStorage.setItem(settingsKeys.theme, 'light');
 });
 
-afterEach(async () => { await cleanup(); jest.useRealTimers(); });
+afterEach(async () => { await cleanup(); jest.restoreAllMocks(); jest.useRealTimers(); });
 
 it('renders method projection and shared quantity behavior on recipe detail', async () => {
   const methodKey = `mise.cookMethods.v1.${encodeURIComponent(syntheticRecipe.id)}`;
