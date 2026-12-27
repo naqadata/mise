@@ -8,7 +8,8 @@ export default function TabLayout() {
       backBehavior="initialRoute"
       backgroundColor={colors.surface}
       tintColor={colors.action}
-      iconColor={{ default: colors.muted, selected: colors.action }}
+      indicatorColor={colors.action}
+      iconColor={{ default: colors.muted, selected: colors.onAction }}
       labelStyle={{ default: { color: colors.muted }, selected: { color: colors.action } }}
     >
       <NativeTabs.Trigger name="index">
