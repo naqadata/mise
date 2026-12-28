@@ -8,12 +8,12 @@ and snapshots outside every release archive.
 
 ## Commands
 
-- `just deploy HOST` fetches `origin/main` and deploys its resolved commit.
-- `just deploy HOST VERSION` selects a reviewed Git tag, branch or commit.
-- Set `MISE_DEPLOY_HOST` and run `just deploy` to use a default host.
-- `just deploy-status HOST` reports the managed revision, previous revision, running
+- `just prod-deploy HOST` fetches `origin/main` and deploys its resolved commit.
+- `just prod-deploy HOST VERSION` selects a reviewed Git tag, branch or commit.
+- Set `MISE_DEPLOY_HOST` and run `just prod-deploy` to use a default host.
+- `just prod-status HOST` reports the managed revision, previous revision, running
   image, API health and importer status from the host.
-- `just deploy-rollback HOST` restores the previous immutable image if the
+- `just prod-rollback HOST` restores the previous immutable image if the
   current database schema remains compatible.
 
 Deploy is explicit. GitHub credentials and registry access are not installed on
@@ -75,7 +75,7 @@ availability after recovery.
 If build fails, the active release remains unchanged. If transfer or staging
 fails, remove any leftover `/tmp/mise-release-<sha>.tar` or
 `/opt/mise/releases/.incoming-<sha>` after confirming no deployment is using
-it. If update or health validation fails, inspect `just deploy-status` and
+it. If update or health validation fails, inspect `just prod-status` and
 container logs before retrying. Do not interrupt rsnapshot or unrelated host
 services while diagnosing a deployment.
 
@@ -85,16 +85,12 @@ the `/opt/mise/current` link and deployment state file.
 ## GitHub Actions deployment
 
 `.github/workflows/ci.yaml` runs quality and guest-listener regression checks
-for pull requests and pushes to `main`. `.github/workflows/deploy.yaml` starts
-after a completed CI run on `main`; it verifies the exact triggering run with
-GitHub's API and deploys that run's `head_sha`. It rejects failed runs, pull
-request or fork runs, stale revisions and revisions without a successful
-trusted main CI run. The current `main` tip must still equal the tested SHA
-before credentials are prepared.
+on pull requests. `.github/workflows/deploy.yaml` starts on pushes to `main`
+or manual dispatch. It verifies trusted successful pull request CI for the
+merged change and the current main revision before preparing credentials.
 
 Manual dispatch is available from the Deploy workflow on `main`. Supply a full
-commit SHA; Deploy verifies an existing successful trusted push CI run for
-that exact SHA and confirms it remains the current `main` tip. It does not
+commit SHA; Deploy verifies successful trusted pull request CI for the merged change and confirms it remains the current `main` tip. It does not
 rerun CI. Automatic and manual deployment runs share one non-cancelling
 concurrency group. The guest deployment lock also protects Dax's manual deploy,
 rollback and address-refresh operations.
@@ -145,7 +141,7 @@ cancel any deployment job already waiting in the GitHub Actions queue. An
 active deployment is allowed to finish because the deployment lock and
 non-cancelling concurrency protect its health check and rollback path. For an
 incident, leave automation disabled, inspect the failed GitHub Actions job and
-run `just deploy-status mise-prod` from Dax. Use `just deploy-rollback mise-prod`
+run `just prod-status mise-prod` from Dax. Use `just prod-rollback mise-prod`
 for a compatible prior image. The guarded release operator preserves snapshots
 and refuses an incompatible schema rollback; for incompatible database changes,
 use the verified snapshot procedure in [backup and restore](backup-restore.md).
@@ -156,7 +152,11 @@ Manual Dax commands remain available and do not depend on GitHub deployment
 secrets:
 
 ```sh
-just deploy mise-prod REVIEWED_COMMIT_SHA
-just deploy-status mise-prod
-just deploy-rollback mise-prod
+just prod-deploy mise-prod REVIEWED_COMMIT_SHA
+just prod-status mise-prod
+just prod-rollback mise-prod
 ```
+
+## Production command names
+
+Use `just prod-deploy [HOST] [VERSION]`, `just prod-status [HOST]`, and `just prod-rollback [HOST]` for production operations. The existing `deploy`, `deploy-status`, and `deploy-rollback` commands remain compatible and retain their defaults and safeguards. These commands are separate from Android APK deployment.
