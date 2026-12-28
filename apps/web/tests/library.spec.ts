@@ -69,10 +69,12 @@ test('grid and compact list render recipes and persist the chosen view', async (
   expect(errors).toEqual([]);
 });
 
-test('mobile filter disclosure keeps search visible and exposes category controls in a bottom sheet', async ({ page }, testInfo) => {
+test('mobile filter disclosure exposes category controls in a bottom sheet', async ({ page }, testInfo) => {
   await page.setViewportSize({ width: 390, height: 844 });
   const errors = await mockLibrary(page);
   await page.goto('/');
+  await expect(page.getByRole('searchbox', { name: 'Search your recipes' })).toBeHidden();
+  await page.getByRole('button', { name: 'Search', exact: true }).click();
   await expect(page.getByRole('searchbox', { name: 'Search your recipes' })).toBeVisible();
   await expect(page.getByLabel('Category', { exact: true })).toHaveCount(0);
   const dialog = await openFilters(page);
@@ -114,6 +116,7 @@ test('search filters combine normalized categories, tags and favorite IDs', asyn
   await page.addInitScript(() => localStorage.setItem('mise.favoriteIds', JSON.stringify(['soup'])));
   await mockLibrary(page);
   await page.goto('/');
+  await page.getByRole('button', { name: 'Search', exact: true }).click();
   await page.getByRole('searchbox', { name: 'Search your recipes' }).fill('Garden');
   const dialog = await openFilters(page);
   await dialog.getByLabel('Category', { exact: true }).selectOption('dinner');
@@ -132,6 +135,7 @@ test('filter disclosure resets criteria without clearing search or view and supp
   });
   await page.goto('/');
   await expect(page.getByRole('button', { name: /Garden soup/ })).toBeVisible();
+  await page.getByRole('button', { name: 'Search', exact: true }).click();
   const search = page.getByRole('searchbox', { name: 'Search your recipes' });
   await search.fill('Garden');
   await page.getByRole('button', { name: 'List', exact: true }).click();
@@ -401,6 +405,7 @@ test('a stale Load more response cannot append results after search criteria cha
   const pendingLoadMore = page.waitForRequest(request => request.url().includes('/api/recipes/search') && request.postDataJSON()?.offset === 100);
   await page.getByRole('button', { name: 'Load more recipes' }).click();
   await pendingLoadMore;
+  await page.getByRole('button', { name: 'Search', exact: true }).click();
   await page.getByRole('searchbox', { name: 'Search your recipes' }).fill('target');
   await expect(page.getByRole('button', { name: /Target result/ })).toBeVisible();
   releaseStale();
@@ -430,6 +435,7 @@ test('a stale Load more error cannot replace a newer search result', async ({ pa
   const pendingLoadMore = page.waitForRequest(request => request.url().includes('/api/recipes/search') && request.postDataJSON()?.offset === 100);
   await page.getByRole('button', { name: 'Load more recipes' }).click();
   await pendingLoadMore;
+  await page.getByRole('button', { name: 'Search', exact: true }).click();
   await page.getByRole('searchbox', { name: 'Search your recipes' }).fill('target');
   await expect(page.getByRole('button', { name: /Target result/ })).toBeVisible();
   const staleFinished = page.waitForResponse(response => response.url().includes('/api/recipes/search') && response.request().postDataJSON()?.offset === 100);
@@ -459,6 +465,7 @@ test('library distinguishes first-run, no-match, loading, and API failure states
     return route.fulfill({ json: { items, categoryIdentities, total: items.length, allTotal: recipes.length, categories: [], tags: [] } });
   });
   await page.reload();
+  await page.getByRole('button', { name: 'Search', exact: true }).click();
   await page.getByRole('searchbox', { name: 'Search your recipes' }).fill('does not exist');
   await expect(page.getByRole('heading', { name: 'No recipes match' })).toBeVisible();
 
@@ -469,4 +476,42 @@ test('library distinguishes first-run, no-match, loading, and API failure states
   const errorDialog = await openFilters(page);
   await expect(errorDialog.getByRole('status')).toHaveText('Recipe count unavailable');
   await expect(errorDialog.getByRole('button', { name: 'Results unavailable' })).toBeDisabled();
+});
+
+test('search disclosure retains and clears its query', async ({ page }, testInfo) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await mockLibrary(page);
+  await page.goto('/');
+  const toggle = page.getByRole('button', { name: 'Search', exact: true });
+  const search = page.getByRole('searchbox', { name: 'Search your recipes' });
+  await expect(search).toBeHidden();
+  await page.screenshot({ path: testInfo.outputPath('toolbar-closed.png') });
+  await toggle.click();
+  await expect(search).toBeFocused();
+  await search.fill('Garden');
+  await page.waitForTimeout(250);
+  await page.screenshot({ path: testInfo.outputPath('toolbar-open.png') });
+  await toggle.click();
+  await expect(search).toBeHidden();
+  await expect(toggle).toHaveAttribute('data-active', 'true');
+  await toggle.click();
+  await expect(search).toHaveValue('Garden');
+  await page.getByRole('button', { name: 'Clear search' }).click();
+  await expect(search).toHaveValue('');
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+});
+
+test('compact toolbar fits dark desktop and mobile viewports', async ({ page }, testInfo) => {
+  await page.addInitScript(() => localStorage.setItem('mise.theme', 'dark'));
+  await mockLibrary(page);
+  for (const width of [320, 1440]) {
+    await page.setViewportSize({ width, height: 900 });
+    await page.goto('/');
+    await page.locator(width === 320 ? '.mobile-header' : '.sidebar').getByLabel('Theme').selectOption('dark');
+    await expect(page.getByRole('button', { name: 'Search', exact: true })).toBeVisible();
+    const rects = await page.locator('.compact-toolbar button').evaluateAll(elements => elements.map(element => { const rect = element.getBoundingClientRect(); return { left: rect.left, right: rect.right }; }));
+    expect(rects.every(rect => rect.left >= 0 && rect.right <= width)).toBe(true);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+    await page.screenshot({ path: testInfo.outputPath(`toolbar-dark-${width}.png`) });
+  }
 });

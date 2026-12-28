@@ -22,6 +22,7 @@ afterEach(async () => { await cleanup(); jest.useRealTimers(); });
 it('searches and filters the synthetic cookbook, opens a detail, and keeps search state on return', async () => {
   const view = await renderRouter(miseRoutes, { initialUrl: '/' });
   await view.findByText('Skillet beans');
+  await fireEvent.press(view.getByRole('button', { name: 'Search' }));
   await fireEvent.changeText(view.getByPlaceholderText('Search recipes…'), 'beans');
   expect(view.getByPlaceholderText('Search recipes…').props.value).toBe('beans');
   await waitFor(() => expect(searchRecipes).toHaveBeenLastCalledWith(expect.objectContaining({ query: 'beans' }), expect.anything()));
@@ -68,6 +69,7 @@ it('keeps reset available with zero results, preserves search and view, and rese
   }));
   const view = await renderRouter(miseRoutes, { initialUrl: '/' });
   await view.findByText('Skillet beans');
+  await fireEvent.press(view.getByRole('button', { name: 'Search' }));
   await fireEvent.changeText(view.getByPlaceholderText('Search recipes…'), 'missing');
   await waitFor(() => expect(view.getByText('No recipes match')).toBeTruthy());
   await fireEvent.press(view.getByRole('button', { name: /Filters and sort/ }));
@@ -78,4 +80,18 @@ it('keeps reset available with zero results, preserves search and view, and rese
   await waitFor(() => expect(jest.mocked(searchRecipes)).toHaveBeenLastCalledWith(expect.objectContaining({ sort: 'relevance', query: 'missing' }), expect.anything()));
   expect(view.getByPlaceholderText('Search recipes…').props.value).toBe('missing');
   expect(view.getByRole('button', { name: /Filters and sort, 0 active filters/ })).toBeTruthy();
+});
+
+it('retains a collapsed search and clears it on reopening', async () => {
+  const view = await renderRouter(miseRoutes, { initialUrl: '/' });
+  await view.findByText('Skillet beans');
+  expect(view.queryByPlaceholderText('Search recipes…')).toBeNull();
+  await fireEvent.press(view.getByRole('button', { name: 'Search' }));
+  await fireEvent.changeText(view.getByPlaceholderText('Search recipes…'), 'beans');
+  await fireEvent.press(view.getByRole('button', { name: 'Search, query active' }));
+  expect(view.queryByPlaceholderText('Search recipes…')).toBeNull();
+  await fireEvent.press(view.getByRole('button', { name: 'Search, query active' }));
+  expect(view.getByPlaceholderText('Search recipes…').props.value).toBe('beans');
+  await fireEvent.press(view.getByRole('button', { name: 'Clear search' }));
+  expect(view.getByPlaceholderText('Search recipes…').props.value).toBe('');
 });

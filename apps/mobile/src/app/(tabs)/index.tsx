@@ -1,8 +1,9 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { BottomSheet, RNHostView } from '@expo/ui';
 import { useFocusEffect, router } from 'expo-router';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, TextInput, View, type ScrollViewInstance } from 'react-native';
+import { useCallback, useEffect, useMemo, useRef, useState, type ComponentRef } from 'react';
+import { ActivityIndicator, Keyboard, Pressable, ScrollView, StyleSheet, Text, TextInput, View, type ScrollViewInstance } from 'react-native';
+import Animated, { FadeInDown, FadeOutUp, ReduceMotion } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { AppState, Page } from '../../components/AppState';
 import { useCookbookCache } from '../../cookbook/CookbookCacheProvider';
@@ -18,7 +19,15 @@ type SortOrder = 'relevance' | 'name' | 'added' | 'modified' | 'time';
 const LIBRARY_VIEW_KEY = 'mise.libraryView';
 const PAGE_SIZE = 30;
 
+const SearchAnimatedView = Animated?.View ?? View;
+
 function parseView(value: string | null): LibraryView { return value === 'list' ? 'list' : 'grid'; }
+
+function ToolbarIcon({ name, color }: { name: 'grid' | 'list' | 'search' | 'filters'; color: string }) {
+  if (name === 'search') return <View accessible={false} style={{ width: 21, height: 21 }}><View style={{ width: 14, height: 14, borderRadius: 7, borderWidth: 2, borderColor: color }} /><View style={{ position: 'absolute', width: 9, height: 2, backgroundColor: color, left: 12, top: 15, transform: [{ rotate: '45deg' }] }} /></View>;
+  if (name === 'grid') return <View accessible={false} style={{ width: 20, height: 20, flexDirection: 'row', flexWrap: 'wrap', gap: 3 }}>{[0, 1, 2, 3].map((i) => <View key={i} style={{ width: 8, height: 8, borderWidth: 2, borderColor: color, borderRadius: 1 }} />)}</View>;
+  return <View accessible={false} style={{ width: 21, height: 20, justifyContent: 'space-around' }}>{[0, 1, 2].map((i) => <View key={i} style={{ height: 2, backgroundColor: color, borderRadius: 1 }}><View style={{ position: 'absolute', top: -2, left: name === 'filters' ? [5, 14, 8][i] : 0, width: name === 'filters' ? 3 : 2, height: 6, backgroundColor: color }} /></View>)}</View>;
+}
 
 function Chip({ label, selected, onPress }: { label: string; selected: boolean; onPress: () => void }) {
   const { colors } = useSettings();
@@ -51,6 +60,9 @@ export default function LibraryScreen() {
   const cookbookCache = useCookbookCache();
   const [section, setSection] = useState<LibrarySection>('all');
   const [query, setQuery] = useState('');
+  const [searchOpen, setSearchOpen] = useState(false);
+  const searchRef = useRef<ComponentRef<typeof TextInput>>(null);
+  const searchPosition = useRef(0);
   const [debouncedQuery, setDebouncedQuery] = useState('');
   const [category, setCategory] = useState('');
   const [tag, setTag] = useState('');
@@ -75,6 +87,12 @@ export default function LibraryScreen() {
   const hasBlurred = useRef(false);
   const consumedReturnRefresh = useRef(0);
   const [returnRefresh, setReturnRefresh] = useState(0);
+
+  useEffect(() => {
+    if (!searchOpen) return;
+    const timer = setTimeout(() => searchRef.current?.focus(), 100);
+    return () => clearTimeout(timer);
+  }, [searchOpen]);
 
   useEffect(() => {
     let active = true;
@@ -281,23 +299,20 @@ export default function LibraryScreen() {
         ))}
       </View>
 
-      <View style={styles.searchToolbar}>
-        <View style={[styles.searchBox, { backgroundColor: colors.surface, borderColor: colors.divider }]}>
-          <Text style={[styles.filterLabel, { color: colors.ink }]}>Search your recipes</Text>
-          <TextInput
-            accessibilityLabel="Search your recipes"
-            placeholder="Search recipes…"
-            placeholderTextColor={colors.muted}
-            value={query}
-            onChangeText={setQuery}
-            returnKeyType="search"
-            style={[styles.searchInput, { color: colors.ink, borderColor: colors.divider, backgroundColor: colors.page }]}
-          />
+      <View style={styles.compactToolbar}>
+        <View style={styles.viewChoices}>
+          {(['grid', 'list'] as const).map((choice) => <Pressable key={choice} accessibilityRole="button" accessibilityLabel={choice === 'grid' ? 'Grid' : 'List'} accessibilityState={{ selected: view === choice }} onPress={() => changeView(choice)} style={[styles.iconButton, { borderColor: view === choice ? colors.action : colors.divider, backgroundColor: view === choice ? colors.action : colors.surface }]}><ToolbarIcon name={choice} color={view === choice ? colors.onAction : colors.ink} /></Pressable>)}
         </View>
-        <Pressable accessibilityRole="button" accessibilityState={{ expanded: filtersOpen }} accessibilityLabel={`Filters and sort, ${activeFilterCount} active filters`} onPress={() => setFiltersOpen(true)} style={[styles.filtersButton, { backgroundColor: colors.action }]}>
-          <Text style={{ color: colors.onAction, fontWeight: '700', fontSize: 14 }}>Filters & sort{activeFilterCount ? ` · ${activeFilterCount}` : ''}</Text>
-        </Pressable>
+        <Text numberOfLines={1} style={[styles.compactCount, { color: colors.muted }]}>{loading ? 'Updating…' : result ? `${result.total} ${result.total === 1 ? 'recipe' : 'recipes'}` : ''}</Text>
+        <View style={styles.viewChoices}>
+          <Pressable accessibilityRole="button" accessibilityLabel={query ? 'Search, query active' : 'Search'} accessibilityState={{ expanded: searchOpen }} onPress={() => { if (searchOpen) { searchRef.current?.blur(); Keyboard.dismiss(); setSearchOpen(false); } else { setSearchOpen(true); } }} style={[styles.iconButton, { borderColor: searchOpen || query ? colors.action : colors.divider, backgroundColor: colors.surface }]}><ToolbarIcon name="search" color={colors.ink} />{Boolean(query) && <View style={[styles.activeDot, { backgroundColor: colors.action }]} />}</Pressable>
+          <Pressable accessibilityRole="button" accessibilityState={{ expanded: filtersOpen }} accessibilityLabel={`Filters and sort, ${activeFilterCount} active filters`} onPress={() => setFiltersOpen(true)} style={[styles.iconButton, { borderColor: colors.divider, backgroundColor: colors.surface }]}><ToolbarIcon name="filters" color={colors.ink} />{activeFilterCount > 0 && <Text style={[styles.filterBadge, { color: colors.onAction, backgroundColor: colors.action }]}>{activeFilterCount}</Text>}</Pressable>
+        </View>
       </View>
+      {searchOpen && <SearchAnimatedView onLayout={(event) => { searchPosition.current = event.nativeEvent.layout.y; }} entering={FadeInDown?.duration(150).reduceMotion(ReduceMotion.System)} exiting={FadeOutUp?.duration(150).reduceMotion(ReduceMotion.System)} style={[styles.compactSearch, { backgroundColor: colors.surface, borderColor: colors.divider }]}>
+        <TextInput ref={searchRef} onFocus={() => { if (searchPosition.current > 400) scrollViewRef.current?.scrollTo({ y: Math.max(0, searchPosition.current - 120), animated: true }); }} accessibilityLabel="Search your recipes" placeholder="Search recipes…" placeholderTextColor={colors.muted} value={query} onChangeText={setQuery} returnKeyType="search" style={[styles.compactInput, { color: colors.ink }]} />
+        {Boolean(query) && <Pressable accessibilityRole="button" accessibilityLabel="Clear search" onPress={() => { setQuery(''); searchRef.current?.focus(); }} style={styles.clearSearch}><Text style={{ color: colors.ink, fontSize: 24 }}>×</Text></Pressable>}
+      </SearchAnimatedView>}
 
       <BottomSheet isPresented={filtersOpen} onDismiss={() => setFiltersOpen(false)} snapPoints={['half', 'full']} contentPadding={0}>
         <RNHostView>
@@ -334,13 +349,6 @@ export default function LibraryScreen() {
         onAction={favorites.loadError ? favorites.retryLoad : favorites.retrySave}
       />}
 
-      <View style={styles.resultsHeading}>
-        <Text style={[styles.resultCount, { color: colors.muted }]}>{loading ? 'Updating recipes…' : result ? `${result.total} ${result.total === 1 ? 'recipe' : 'recipes'}` : ''}</Text>
-        <View style={styles.viewChoices}>
-          <Chip label="Grid" selected={view === 'grid'} onPress={() => changeView('grid')} />
-          <Chip label="List" selected={view === 'list'} onPress={() => changeView('list')} />
-        </View>
-      </View>
 
       {loading && recipes.length === 0 && <AppState kind="loading" title="Loading recipes" description="Searching your private cookbook." />}
       {error && recipes.length === 0 && <AppState kind="error" title="Recipes could not be loaded" description={error} actionLabel="Try again" onAction={() => setRetryCount((count) => count + 1)} />}
@@ -362,11 +370,20 @@ export default function LibraryScreen() {
         {loadingMore && <ActivityIndicator color={colors.onAction} />}
         <Text style={{ color: colors.onAction, fontWeight: '700' }}>{loadingMore ? 'Loading…' : 'Load more recipes'}</Text>
       </Pressable>}
+      {searchOpen && <View accessible={false} style={{ height: 280 }} />}
     </Page>
   );
 }
 
 const styles = StyleSheet.create({
+  compactToolbar: { flexDirection: 'row', alignItems: 'center', gap: 6 },
+  compactCount: { flex: 1, textAlign: 'center', fontSize: 12 },
+  iconButton: { width: 44, height: 44, borderWidth: 1, borderRadius: 9, alignItems: 'center', justifyContent: 'center' },
+  activeDot: { position: 'absolute', right: 4, top: 4, width: 7, height: 7, borderRadius: 4 },
+  filterBadge: { position: 'absolute', right: -4, top: -5, minWidth: 17, height: 17, borderRadius: 9, textAlign: 'center', overflow: 'hidden', fontSize: 11, fontWeight: '700' },
+  compactSearch: { flexDirection: 'row', borderWidth: 1, borderRadius: 9, alignItems: 'center' },
+  compactInput: { flex: 1, minHeight: 46, paddingHorizontal: 12, fontSize: 16 },
+  clearSearch: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center' },
   connection: { minHeight: 36, flexDirection: 'row', alignItems: 'center', gap: 10 },
   connectionText: { fontSize: 13 },
   sections: { flexDirection: 'row', flexWrap: 'wrap', borderBottomWidth: 1, borderBottomColor: '#d5d5cd' },
