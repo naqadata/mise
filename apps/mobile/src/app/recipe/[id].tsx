@@ -1,5 +1,5 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { formatInlineQuantity, formatIngredient, formatTargetInput, identityScale, multiplyTargetInput, servingScale, type Ingredient } from '@mise/core/quantity';
+import { formatInlineQuantity, formatIngredient, formatTargetInput, hasScalableYield, identityScale, multiplyTargetInput, servingScale, type Ingredient } from '@mise/core/quantity';
 import { projectRecipeMethod, recipeMethods, type RecipeWithMethods } from '@mise/core/recipe-projection';
 import { router, useLocalSearchParams } from 'expo-router';
 import { useEffect, useMemo, useRef, useState } from 'react';
@@ -150,7 +150,7 @@ export default function RecipeDetailScreen() {
   }, [methodId, rawRecipe]);
   const servings = recipe?.yield?.measurement;
   const scale = servingScale(servings, targetServings) || identityScale();
-  const hasNumericYield = servings?.quantity?.kind === 'exact' && ['portion', 'serving'].includes(servings.unit || '') && servings.quantity.value.n > 0;
+  const hasNumericYield = hasScalableYield(servings);
   const servingScaleAvailable = servingScale(servings, targetServings) !== null;
   const ingredientById = useMemo(() => new Map((recipe?.ingredientGroups || []).flatMap((group) => group.items.map((ingredient) => [ingredient.id, ingredient] as const))), [recipe]);
   const photo = recipe?.photos?.find((candidate) => candidate.kind === 'external_url');
@@ -321,7 +321,7 @@ export default function RecipeDetailScreen() {
 function defaultServingText(recipe: Recipe): string {
   const measurement = recipe.yield?.measurement;
   const quantity = measurement?.quantity;
-  return quantity?.kind === 'exact' && ['portion', 'serving'].includes(measurement?.unit || '')
+  return hasScalableYield(measurement) && quantity?.kind === 'exact'
     ? formatTargetInput(quantity.value)
     : '';
 }

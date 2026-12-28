@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { formatIngredient, formatInlineQuantity, formatTargetInput, identityScale, multiplyTargetInput, servingScale, type DisplayMode, type Ingredient, type UnitPreferences } from '@mise/core/quantity';
+import { formatIngredient, formatInlineQuantity, formatTargetInput, hasScalableYield, identityScale, multiplyTargetInput, servingScale, type DisplayMode, type Ingredient, type UnitPreferences } from '@mise/core/quantity';
 import { CookMode } from './CookMode';
 import { createDefaultCookSession, loadCookSession, saveCookSession, type CookSession, type CookSessionInput } from './cookSession';
 import { projectRecipeMethod, recipeMethods, type RecipeWithMethods } from '@mise/core/recipe-projection';
@@ -16,9 +16,8 @@ function sessionInput(record: RecordResponse): CookSessionInput {
   const rawRecipe = record.payload.recipe;
   const recipe = projectRecipeMethod(rawRecipe as RecipeWithMethods, rawRecipe.defaultMethodId) as Recipe;
   const servings = recipe.yield?.measurement;
-  const quantity = servings?.quantity;
-  const defaultTargetServings = quantity?.kind === 'exact' && ['portion','serving'].includes(servings?.unit || '')
-    ? formatTargetInput(quantity.value)
+  const defaultTargetServings = hasScalableYield(servings) && servings?.quantity?.kind === 'exact'
+    ? formatTargetInput(servings.quantity.value)
     : '';
   return {
     recipeId: record.id,
@@ -69,9 +68,9 @@ export function RecipeDetail({ id, onBack, onEdit, onDuplicate, favorite, favori
   const servings = recipe?.yield?.measurement;
   const baseSession = record?.id === id && cookSession?.recipeId === id && cookSession.recipeRevision === record.revision ? cookSession : null;
   const currentSession = baseSession ? { ...baseSession, ...(methodId ? methodProgress[methodId] : {}) } : null;
-  const defaultTargetServings = servings?.quantity?.kind === 'exact' && ['portion','serving'].includes(servings.unit || '') ? formatTargetInput(servings.quantity.value) : '';
+  const defaultTargetServings = hasScalableYield(servings) && servings?.quantity?.kind === 'exact' ? formatTargetInput(servings.quantity.value) : '';
   const targetServings = currentSession?.targetServings ?? defaultTargetServings;
-  const hasNumericYield = servings?.quantity?.kind === 'exact' && ['portion','serving'].includes(servings.unit || '') && servings.quantity.value.n > 0 && servings.quantity.value.d > 0;
+  const hasNumericYield = hasScalableYield(servings);
   const scaling = servingScale(servings, targetServings);
   const displayScale = scaling || identityScale();
   const isAdjusted = !!scaling && (scaling.n !== scaling.d);

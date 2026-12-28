@@ -57,6 +57,26 @@ def test_preview_consent_duplicate_cancel_and_export(api):
     assert confirm(api, preview['submissionId'], changed).status_code == 409
 
 
+def test_preview_import_and_api_preserve_structured_count_yield_and_culinary_units(api):
+    data = fixture()
+    data['recipe']['yield'] = {
+        'display': '2 sandwiches',
+        'measurement': {'quantity': {'kind': 'exact', 'value': {'n': 2, 'd': 1}}, 'unit': 'count', 'approximate': False},
+    }
+    item = data['recipe']['ingredientGroups'][0]['items'][0]
+    item['display'] = '1 tbsp olive oil'
+    item['measurement'] = {'quantity': {'kind': 'exact', 'value': {'n': 1, 'd': 1}}, 'unit': 'tbsp_us', 'approximate': False}
+
+    preview = api.post('/api/imports/preview', headers=HEADERS, json=data)
+    assert preview.status_code == 200
+    assert preview.json()['payload']['recipe']['yield'] == data['recipe']['yield']
+    imported = confirm(api, preview.json()['submissionId'], data).json()
+    recipe = api.get('/api/recipes/' + imported['recipeId']).json()['payload']['recipe']
+    assert recipe['yield'] == data['recipe']['yield']
+    assert recipe['ingredientGroups'][0]['items'][0]['measurement'] == item['measurement']
+    assert api.get('/api/recipes/' + imported['recipeId'] + '/export').json() == data
+
+
 def test_concurrent_submissions_recheck_inside_transaction(api):
     store = api.app.state.recipe_store
     data = fixture()

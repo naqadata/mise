@@ -24,7 +24,7 @@ const units: Record<string, Unit> = {
   cup_us: unit('volume', 473176473, 2000000, 'cup'),
   pt_us: unit('volume', 473176473, 1000000, 'pt'), qt_us: unit('volume', 473176473, 500000, 'qt'), gal_us: unit('volume', 473176473, 62500, 'gal'),
 };
-for (const code of ['count','clove','leaf','can','package','slice','stick','pinch','dash','serving','portion','item','loaf','batch']) units[code] = unit('count', 1, 1, code);
+for (const code of ['count','clove','leaf','can','package','slice','stick','pinch','dash','serving','portion','item','loaf','batch']) units[code] = unit('count', 1, 1, ['count', 'item'].includes(code) ? '' : code);
 
 function gcd(a: bigint, b: bigint): bigint {
   a = a < 0n ? -a : a; b = b < 0n ? -b : b;
@@ -114,8 +114,15 @@ function chooseUnit(dimension: Dimension, amount: Fraction, mode: DisplayMode, o
     const milliliters = asNumber(amount);
     return milliliters >= 1000 ? { code: 'l', unit: units.l } : { code: 'ml', unit: units.ml };
   }
+  // Keep authored US culinary units when the selected display is also US.
+  // This preserves useful recipe intent (for example, ¼ cup) through scaling
+  // and avoids round trips between cups, spoons, and fluid ounces.
+  if (['tsp_us', 'tbsp_us', 'fl_oz_us', 'cup_us'].includes(originalUnit)) {
+    return { code: originalUnit, unit: units[originalUnit] };
+  }
   const teaspoons = asNumber(amount) / asNumber(units.tsp_us.factor);
-  if (teaspoons >= 24) return { code: 'cup_us', unit: units.cup_us };
+  if (teaspoons >= 48) return { code: 'cup_us', unit: units.cup_us };
+  if (teaspoons >= 12) return { code: 'fl_oz_us', unit: units.fl_oz_us };
   if (teaspoons >= 3) return { code: 'tbsp_us', unit: units.tbsp_us };
   return { code: 'tsp_us', unit: units.tsp_us };
 }
@@ -152,7 +159,7 @@ function formatMeasurement(measurement: Measurement | undefined, scale: Fraction
     const amount = amountText(displayAmount, decimals ? 'decimal' : 'fraction');
     const atMostOne = amount === '1' || /^\d+\/\d+$/.test(amount);
     const suffix = selected.code === 'cup_us' ? (atMostOne ? 'cup' : 'cups') : selected.unit.label;
-    return `${measurement?.approximate ? 'about ' : ''}${amount} ${suffix}`;
+    return `${measurement?.approximate ? 'about ' : ''}${amount}${suffix ? ` ${suffix}` : ''}`;
   };
   if (quantity.kind === 'exact') return formatValue(quantity.value);
   const minimum = formatValue(quantity.min); const maximum = formatValue(quantity.max);
@@ -175,7 +182,7 @@ function formatMeasurement(measurement: Measurement | undefined, scale: Fraction
   const maximumText = displayEndpoint(quantity.max);
   const atMostOne = maximumText === '1' || /^\d+\/\d+$/.test(maximumText);
   const unitSuffix = selectedMin.code === 'cup_us' ? (atMostOne ? 'cup' : 'cups') : selectedMin.unit.label;
-  return `${prefix}${displayEndpoint(quantity.min)}–${displayEndpoint(quantity.max)} ${unitSuffix}`;
+  return `${prefix}${displayEndpoint(quantity.min)}–${displayEndpoint(quantity.max)}${unitSuffix ? ` ${unitSuffix}` : ''}`;
 }
 
 export function identityScale(): Fraction { return f(1); }
@@ -189,8 +196,16 @@ export function multiplyTargetInput(value: string, numerator: number, denominato
   const next = current && factor && multiply(current, factor);
   return next && compare(next, f(1, 8)) >= 0 && compare(next, f(10000)) <= 0 ? `${next.n}/${next.d}` : null;
 }
+export function hasScalableYield(measurement: Measurement | undefined): boolean {
+  if (measurement?.quantity?.kind !== 'exact' || !['portion','serving','count','item'].includes(measurement.unit || '')) return false;
+  const original = fromRational(measurement.quantity.value);
+  return !!original && original.n > 0n;
+}
 export function servingScale(originalServings: Measurement | undefined, targetText: string): Fraction | null {
-  if (originalServings?.quantity?.kind !== 'exact' || !['portion','serving'].includes(originalServings.unit || '')) return null;
+  // Explicit count/item yields describe a concrete recipe output (for example,
+  // two sandwiches) and can be scaled just like servings. Other count units,
+  // such as batches or loaves, remain outside the serving control contract.
+  if (!hasScalableYield(originalServings) || originalServings?.quantity?.kind !== 'exact') return null;
   const original = fromRational(originalServings.quantity.value);
   const target = decimalFraction(targetText);
   if (!original || !target || original.n <= 0n || compare(target, f(1, 8)) < 0 || compare(target, f(10000)) > 0) return null;
@@ -205,7 +220,7 @@ export function formatIngredient(item: Ingredient, scale: Fraction | null, mode:
   const formatted = formatMeasurement(item.measurement, effectiveScale, mode, preferences);
   if (!formatted) return item.display;
   const unitCode = item.measurement.unit;
-  const countUnits = new Set(['can','package','count','item','loaf','batch']);
+  const countUnits = new Set(['can','package','loaf','batch']);
   const packageUnit = unitCode && countUnits.has(unitCode) ? ` ${unitCode}` : '';
   if (item.packageSize?.display && packageUnit && formatted.endsWith(packageUnit)) {
     return `${formatted.slice(0, -packageUnit.length)} × ${item.packageSize.display}${packageUnit} ${item.name}`;
