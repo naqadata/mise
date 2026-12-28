@@ -5,7 +5,7 @@ import { router, useLocalSearchParams } from 'expo-router';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { File, Paths } from 'expo-file-system';
 import * as Sharing from 'expo-sharing';
-import { Image, Pressable, ScrollView, StyleSheet, Text, TextInput, View, type ScrollViewInstance } from 'react-native';
+import { Image, Pressable, StyleSheet, Text, TextInput, View, type ScrollViewInstance } from 'react-native';
 import { AppState, Page } from '../../components/AppState';
 import { useCookbookCache } from '../../cookbook/CookbookCacheProvider';
 import { useFavorites } from '../../cookbook/FavoritesProvider';
@@ -92,14 +92,17 @@ export default function RecipeDetailScreen() {
   const [photoFailed, setPhotoFailed] = useState(false);
   const [sharing, setSharing] = useState(false);
   const [shareError, setShareError] = useState('');
+  const [activeSection, setActiveSection] = useState<'ingredients' | 'instructions'>('ingredients');
+  const [optionsExpanded, setOptionsExpanded] = useState(false);
   const scrollViewRef = useRef<ScrollViewInstance>(null);
+  const sectionTabHeight = useRef(48);
   const sectionOffsets = useRef({ ingredients: 0, instructions: 0 });
   const sectionReadOffsets = useRef({ ingredients: 0, instructions: 0 });
   const programmaticSection = useRef<'ingredients' | 'instructions' | null>(null);
   const programmaticOffset = useRef(0);
-
   const jumpToSection = (section: 'ingredients' | 'instructions') => {
-    const y = sectionOffsets.current[section] + sectionReadOffsets.current[section];
+    setActiveSection(section);
+    const y = Math.max(0, sectionOffsets.current[section] + sectionReadOffsets.current[section] - sectionTabHeight.current);
     programmaticSection.current = section;
     programmaticOffset.current = y;
     scrollViewRef.current?.scrollTo({ y, animated: true });
@@ -208,53 +211,73 @@ export default function RecipeDetailScreen() {
 
   const cachedPhotoUrl = photo ? cookbookCache.photoUri(photo.reference) : null;
   const firstImageUrl = photo && (cachedPhotoUrl || cookbookCache.connection !== 'offline') ? cachedPhotoUrl || photo.reference : undefined;
+  const facts: { label: string; display: string }[] = [
+    ...Object.entries(recipe.times || {}).flatMap(([name, value]) => {
+      if (name === 'other' && Array.isArray(value)) return value.flatMap((entry) => 'label' in entry && 'duration' in entry && entry.duration.display ? [{ label: entry.label, display: entry.duration.display }] : []);
+      if (Array.isArray(value)) return value.flatMap((entry, index) => 'display' in entry && entry.display ? [{ label: `${name} ${index + 1}`, display: entry.display }] : []);
+      return value && 'display' in value && value.display ? [{ label: name, display: value.display }] : [];
+    }),
+    ...Object.entries(recipe.methodTimes || {}).flatMap(([name, value]) => value.display ? [{ label: `${recipe.selectedMethod?.name || 'Method'} ${name}`, display: value.display }] : []),
+  ];
   return (
     <Page
       title={recipe.title}
-      description={[recipe.category, recipe.cuisine].filter(Boolean).join(' · ') || 'Recipe'}
+      description={[recipe.category, recipe.cuisine, recipe.yield?.display ? `Yield: ${recipe.yield.display}` : null, recipe.description].filter(Boolean).join(' · ') || 'Recipe'}
+      header={<View style={styles.detailToolbar}>
+        <Pressable accessibilityRole="button" accessibilityLabel="Back to cookbook" onPress={goBack} style={styles.toolbarAction}><Text style={[styles.toolbarIcon, { color: colors.action }]}>←</Text></Pressable>
+        <View style={styles.toolbarActions}>
+          <Pressable accessibilityRole="button" accessibilityLabel={favorites.isFavorite(id) ? 'Remove favorite' : 'Add favorite'} accessibilityState={{ selected: favorites.isFavorite(id), disabled: !favorites.canWrite }} disabled={!favorites.canWrite} onPress={() => favorites.toggleFavorite(id)} style={[styles.toolbarAction, { opacity: favorites.canWrite ? 1 : 0.55 }]}><Text style={[styles.toolbarIcon, { color: favorites.isFavorite(id) ? colors.sage : colors.action }]}>{favorites.isFavorite(id) ? '★' : '☆'}</Text></Pressable>
+          <Pressable accessibilityRole="button" accessibilityLabel="Edit with ChatGPT" accessibilityState={{ disabled: sharing }} disabled={sharing} onPress={() => { void shareRecipe(); }} style={[styles.toolbarAction, { opacity: sharing ? 0.6 : 1 }]}><Text style={[styles.toolbarIcon, { color: colors.action }]}>✎</Text></Pressable>
+        </View>
+      </View>}
       scrollViewRef={scrollViewRef}
-      stickyHeader={<View accessibilityLabel="Recipe sections" style={[styles.sectionJump, { borderColor: colors.divider, backgroundColor: colors.page }]}>
-        <Pressable accessibilityRole="button" accessibilityLabel="Jump to ingredients" onPress={() => jumpToSection('ingredients')} style={[styles.sectionJumpButton, { borderColor: colors.divider, backgroundColor: colors.surface }]}><Text style={{ color: colors.action, fontWeight: '700' }}>Ingredients</Text></Pressable>
-        <Pressable accessibilityRole="button" accessibilityLabel="Jump to instructions" onPress={() => jumpToSection('instructions')} style={[styles.sectionJumpButton, { borderColor: colors.divider, backgroundColor: colors.surface }]}><Text style={{ color: colors.action, fontWeight: '700' }}>Instructions</Text></Pressable>
+      stickyHeader={<View testID="recipe-section-tabs" onLayout={(event) => { const height = event.nativeEvent.layout.height; if (height > 0) sectionTabHeight.current = height; }} accessibilityRole="tablist" accessibilityLabel="Recipe sections" style={[styles.sectionTabs, { borderBottomColor: colors.divider, backgroundColor: colors.page }]}>
+        {(['ingredients', 'instructions'] as const).map((section) => {
+          const selected = activeSection === section;
+          const label = section === 'ingredients' ? 'Ingredients' : 'Instructions';
+          return <Pressable key={section} accessibilityRole="tab" accessibilityLabel={label} accessibilityState={{ selected }} onPress={() => jumpToSection(section)} style={[styles.sectionTab, { borderBottomColor: selected ? colors.sage : 'transparent' }]}><Text style={{ color: selected ? colors.ink : colors.muted, fontWeight: selected ? '700' : '500', textAlign: 'center' }}>{label}</Text></Pressable>;
+        })}
       </View>}
       onScroll={(event) => {
         const y = event.nativeEvent.contentOffset.y;
-        const visibleSection = y >= sectionOffsets.current.instructions
+        const visibleSection = y + sectionTabHeight.current >= sectionOffsets.current.instructions
           ? 'instructions'
-          : y >= sectionOffsets.current.ingredients ? 'ingredients' : null;
+          : y + sectionTabHeight.current >= sectionOffsets.current.ingredients ? 'ingredients' : null;
         if (programmaticSection.current) {
           const target = programmaticSection.current;
+          if (target) setActiveSection(target);
           if (visibleSection === target) {
-            sectionReadOffsets.current[target] = y - sectionOffsets.current[target];
+            sectionReadOffsets.current[target] = Math.max(0, y + sectionTabHeight.current - sectionOffsets.current[target]);
             if (Math.abs(y - programmaticOffset.current) <= 2) programmaticSection.current = null;
           }
           return;
         }
+        if (visibleSection) setActiveSection(visibleSection);
         if (visibleSection === 'ingredients') {
-          sectionReadOffsets.current.ingredients = y - sectionOffsets.current.ingredients;
+          sectionReadOffsets.current.ingredients = Math.max(0, y + sectionTabHeight.current - sectionOffsets.current.ingredients);
         } else if (visibleSection === 'instructions') {
-          sectionReadOffsets.current.instructions = y - sectionOffsets.current.instructions;
+          sectionReadOffsets.current.instructions = Math.max(0, y + sectionTabHeight.current - sectionOffsets.current.instructions);
         }
       }}
       onScrollEndDrag={() => { programmaticSection.current = null; }}
       onMomentumScrollEnd={() => { programmaticSection.current = null; }}
     >
-      <Pressable accessibilityRole="button" onPress={goBack} style={[styles.backButton, { borderColor: colors.divider }]}>
-        <Text style={{ color: colors.action, fontWeight: '700' }}>← Cookbook</Text>
-      </Pressable>
-      <View style={styles.actionRow}>
-        <Pressable accessibilityRole="button" accessibilityState={{ selected: favorites.isFavorite(id), disabled: !favorites.canWrite }} disabled={!favorites.canWrite} onPress={() => favorites.toggleFavorite(id)} style={[styles.favoriteButton, { backgroundColor: colors.action, opacity: favorites.canWrite ? 1 : 0.6 }]}>
-          <Text style={{ color: colors.onAction, fontWeight: '700' }}>{favorites.isFavorite(id) ? '★ Remove favorite' : '☆ Add favorite'}</Text>
-        </Pressable>
-        {recipe.yield?.display ? <Text style={[styles.meta, { color: colors.muted }]}>Yield: {recipe.yield.display}</Text> : null}
-      </View>
       <Pressable accessibilityRole="button" onPress={() => router.push({ pathname: '/session/[id]', params: { id, targetServings } })} style={[styles.startCooking, { backgroundColor: colors.action }]}>
         <Text style={{ color: colors.onAction, fontWeight: '700', fontSize: 16 }}>Start or resume cooking</Text>
       </Pressable>
+      <View style={[styles.optionsCard, { borderColor: colors.divider, backgroundColor: colors.surface }]}>
+        <Pressable accessibilityRole="button" accessibilityState={{ expanded: optionsExpanded }} onPress={() => setOptionsExpanded((expanded) => !expanded)} style={styles.optionsToggle}>
+          <Text style={[styles.optionsTitle, { color: colors.ink }]}>Options</Text>
+          <Text style={[styles.optionsSummary, { color: colors.muted }]}>{[recipe.selectedMethod?.name, targetServings ? `${targetServings} servings` : null].filter(Boolean).join(' · ') || 'Cooking method and servings'}</Text>
+          <Text accessibilityElementsHidden style={[styles.optionsChevron, { color: colors.action }]}>{optionsExpanded ? '⌃' : '⌄'}</Text>
+        </Pressable>
+        {optionsExpanded && <View style={styles.optionsContent}>
+          {methods.length > 0 && <View style={styles.group}><Text accessibilityRole="header" style={[styles.groupTitle, { color: colors.ink }]}>Cooking method</Text><View accessibilityRole="radiogroup" accessibilityLabel="Cooking method" style={styles.methodChoices}>{methods.map((method) => { const selected = method.id === methodId; return <Pressable key={method.id} accessibilityRole="radio" accessibilityState={{ checked: selected }} onPress={() => updateMethod(method.id)} style={[styles.methodChip, { backgroundColor: selected ? colors.action : colors.surface, borderColor: selected ? colors.action : colors.divider }]}><Text style={{ color: selected ? colors.onAction : colors.ink, fontWeight: selected ? '700' : '500' }}>{method.name}{method.id === recipe.defaultMethodId ? ' · default' : ''}</Text></Pressable>; })}</View></View>}
+          <View style={styles.group}><Text accessibilityRole="header" style={[styles.groupTitle, { color: colors.ink }]}>Servings</Text>{hasNumericYield ? <View style={styles.servingControls}><TextInput accessibilityLabel="Servings" keyboardType="decimal-pad" value={targetServings} onChangeText={setTargetServings} style={[styles.servingInput, { color: colors.ink, borderColor: colors.divider, backgroundColor: colors.page }]} />{([[1, 2, 'Scale servings by half', '½×'], [2, 1, 'Double servings', '2×'], [3, 1, 'Triple servings', '3×']] as const).map(([numerator, denominator, label, text]) => <Pressable key={label} accessibilityRole="button" accessibilityLabel={label} disabled={!servingScaleAvailable || !multiplyTargetInput(targetServings, numerator, denominator)} onPress={() => { const next = multiplyTargetInput(targetServings, numerator, denominator); if (next) setTargetServings(next); }} style={[styles.scaleButton, { borderColor: colors.divider }]}><Text style={{ color: colors.action, fontWeight: '700' }}>{text}</Text></Pressable>)}</View> : <Text style={[styles.notice, { color: colors.muted }]}>Serving scaling is unavailable because this recipe has no numeric serving yield.</Text>}{hasNumericYield && !servingScaleAvailable && <Text style={[styles.notice, { color: colors.error }]}>Enter a serving count from ⅛ to 10,000. Ingredient amounts are shown at the original quantity.</Text>}</View>
+        </View>}
+      </View>
       {cookbookCache.connection === 'offline' && <Text accessibilityRole="summary" style={[styles.meta, { color: colors.muted }]}>Offline copy · last refreshed {cookbookCache.snapshot ? new Date(cookbookCache.snapshot.refreshedAt).toLocaleString() : 'not available'}</Text>}
-      <Pressable accessibilityRole="button" accessibilityState={{ disabled: sharing }} disabled={sharing} onPress={() => { void shareRecipe(); }} style={[styles.shareButton, { borderColor: colors.divider, backgroundColor: colors.surface, opacity: sharing ? 0.6 : 1 }]}>
-        <Text style={{ color: colors.action, fontWeight: '700' }}>{sharing ? 'Preparing recipe…' : 'Edit with ChatGPT'}</Text>
-      </Pressable>
+      {sharing ? <Text style={[styles.preference, { color: colors.muted }]}>Preparing recipe for ChatGPT…</Text> : null}
       {shareError ? <AppState kind="error" title="Recipe was not shared" description={shareError} actionLabel="Try again" onAction={() => { void shareRecipe(); }} /> : null}
       {favorites.loadError && <AppState kind="error" title="Favorite choices could not be read" description="Favorite changes are paused to protect saved choices. Retry loading before making changes." actionLabel="Retry loading favorites" onAction={favorites.retryLoad} />}
       {favorites.saveError && <AppState kind="error" title="Favorite could not be saved" description="Your current choice is active for this session." actionLabel="Retry saving favorite" onAction={favorites.retrySave} />}
@@ -263,39 +286,13 @@ export default function RecipeDetailScreen() {
       {photoFailed && <AppState kind="empty" title="Photo unavailable" description={photo?.caption || 'The recipe photo could not be loaded.'} />}
       {!firstImageUrl && recipe.photos?.length ? <AppState kind="empty" title="Photo unavailable" description={cookbookCache.connection === 'offline' ? 'This photo is not saved on this device.' : 'This photo reference is not currently served by the cookbook API.'} /> : null}
       {recipe.description ? <Text style={[styles.description, { color: colors.muted }]}>{recipe.description}</Text> : null}
-      <View style={[styles.facts, { backgroundColor: colors.surface, borderColor: colors.divider }]}>
-      {[
-        ...Object.entries(recipe.times || {}).flatMap(([name, value]) => {
-          if (name === 'other' && Array.isArray(value)) return value.flatMap((entry) => 'label' in entry && 'duration' in entry ? [{ label: entry.label, display: entry.duration.display }] : []);
-          if (Array.isArray(value)) return value.flatMap((entry, index) => 'display' in entry ? [{ label: `${name} ${index + 1}`, display: entry.display }] : []);
-          return value && 'display' in value ? [{ label: name, display: value.display }] : [];
-        }),
-        ...Object.entries(recipe.methodTimes || {}).map(([name, value]) => ({ label: `${recipe.selectedMethod?.name || 'Method'} ${name}`, display: value.display })),
-      ].map((fact) => <View key={`${fact.label}-${fact.display}`} style={styles.fact}><Text style={[styles.factLabel, { color: colors.muted }]}>{fact.label}</Text><Text style={[styles.factValue, { color: colors.ink }]}>{fact.display}</Text></View>)}
-      </View>
+      {facts.length ? <View style={[styles.facts, { backgroundColor: colors.surface, borderColor: colors.divider }]}>
+      {facts.map((fact) => <View key={`${fact.label}-${fact.display}`} style={styles.fact}><Text style={[styles.factLabel, { color: colors.muted }]}>{fact.label}</Text><Text style={[styles.factValue, { color: colors.ink }]}>{fact.display}</Text></View>)}
+      </View> : null}
       {recipe.tags?.length ? <View accessibilityLabel="Recipe tags" style={styles.tags}>{recipe.tags.map((tag) => <View key={tag} style={[styles.tag, { backgroundColor: colors.surface, borderColor: colors.divider }]}><Text style={{ color: colors.ink, fontSize: 13 }}>{tag}</Text></View>)}</View> : null}
 
-      {methods.length > 0 && <View style={styles.group}>
-        <Text accessibilityRole="header" style={[styles.groupTitle, { color: colors.ink }]}>Cooking method</Text>
-        <View accessibilityRole="radiogroup" accessibilityLabel="Cooking method" style={styles.methodChoices}>
-          {methods.map((method) => {
-            const selected = method.id === methodId;
-            return <Pressable key={method.id} accessibilityRole="radio" accessibilityState={{ checked: selected }} onPress={() => updateMethod(method.id)} style={[styles.methodChip, { backgroundColor: selected ? colors.action : colors.surface, borderColor: selected ? colors.action : colors.divider }]}><Text style={{ color: selected ? colors.onAction : colors.ink, fontWeight: selected ? '700' : '500' }}>{method.name}{method.id === recipe.defaultMethodId ? ' · default' : ''}</Text></Pressable>;
-          })}
-        </View>
-      </View>}
-
       <View testID="recipe-ingredients-section" onLayout={(event) => { sectionOffsets.current.ingredients = event.nativeEvent.layout.y; }} style={[styles.measurements, { backgroundColor: colors.surface, borderColor: colors.divider }]}>
-        <Text accessibilityRole="header" style={[styles.groupTitle, { color: colors.ink }]}>Ingredients and measurements</Text>
-        {hasNumericYield && <View style={styles.servingControls}>
-          <Text style={[styles.meta, { color: colors.ink }]}>Servings</Text>
-          <TextInput accessibilityLabel="Servings" keyboardType="decimal-pad" value={targetServings} onChangeText={setTargetServings} style={[styles.servingInput, { color: colors.ink, borderColor: colors.divider, backgroundColor: colors.page }]} />
-          <Pressable accessibilityRole="button" accessibilityLabel="Scale servings by half" disabled={!servingScaleAvailable || !multiplyTargetInput(targetServings, 1, 2)} onPress={() => { const next = multiplyTargetInput(targetServings, 1, 2); if (next) setTargetServings(next); }} style={[styles.scaleButton, { borderColor: colors.divider }]}><Text style={{ color: colors.action, fontWeight: '700' }}>½×</Text></Pressable>
-          <Pressable accessibilityRole="button" accessibilityLabel="Double servings" disabled={!servingScaleAvailable || !multiplyTargetInput(targetServings, 2, 1)} onPress={() => { const next = multiplyTargetInput(targetServings, 2, 1); if (next) setTargetServings(next); }} style={[styles.scaleButton, { borderColor: colors.divider }]}><Text style={{ color: colors.action, fontWeight: '700' }}>2×</Text></Pressable>
-          <Pressable accessibilityRole="button" accessibilityLabel="Triple servings" disabled={!servingScaleAvailable || !multiplyTargetInput(targetServings, 3, 1)} onPress={() => { const next = multiplyTargetInput(targetServings, 3, 1); if (next) setTargetServings(next); }} style={[styles.scaleButton, { borderColor: colors.divider }]}><Text style={{ color: colors.action, fontWeight: '700' }}>3×</Text></Pressable>
-        </View>}
-        {!hasNumericYield && <Text style={[styles.notice, { color: colors.muted }]}>Serving scaling is unavailable because this recipe has no numeric serving yield. Your saved measurement preference still applies.</Text>}
-        {hasNumericYield && !servingScaleAvailable && <Text style={[styles.notice, { color: colors.error }]}>Enter a serving count from ⅛ to 10,000. Ingredient amounts are shown at the original quantity.</Text>}
+        <Text accessibilityRole="header" style={[styles.groupTitle, { color: colors.ink }]}>Ingredients</Text>
         <Text style={[styles.preference, { color: colors.muted }]}>Measurements: {displayMode}</Text>
         {recipe.ingredientGroups.map((group, groupIndex) => <View key={`ingredient-group-${groupIndex}`} style={styles.group}>
           <Text accessibilityRole="header" style={[styles.groupTitle, { color: colors.ink }]}>{group.name || `Ingredients${recipe.ingredientGroups.length > 1 ? ` ${groupIndex + 1}` : ''}`}</Text>
@@ -328,12 +325,14 @@ function defaultServingText(recipe: Recipe): string {
 
 const styles = StyleSheet.create({
   backButton: { minHeight: 44, alignSelf: 'flex-start', justifyContent: 'center', borderWidth: 1, borderRadius: 10, paddingHorizontal: 14 },
+  detailToolbar: { minHeight: 48, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
+  toolbarActions: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  toolbarAction: { minWidth: 44, minHeight: 44, alignItems: 'center', justifyContent: 'center', borderRadius: 10 },
+  toolbarIcon: { fontSize: 24, lineHeight: 28, textAlign: 'center', textAlignVertical: 'center', includeFontPadding: false, fontWeight: '600' },
   actionRow: { flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: 12 },
-  sectionJump: { flexDirection: 'row', alignSelf: 'flex-start', flexWrap: 'wrap', gap: 8, borderWidth: 1, borderRadius: 12, padding: 6 },
-  sectionJumpButton: { minHeight: 44, justifyContent: 'center', borderWidth: 1, borderRadius: 9, paddingHorizontal: 14 },
-  favoriteButton: { minHeight: 44, justifyContent: 'center', borderRadius: 10, paddingHorizontal: 14 },
+  sectionTabs: { width: '100%', flexDirection: 'row', borderBottomWidth: StyleSheet.hairlineWidth },
+  sectionTab: { flex: 1, minHeight: 48, justifyContent: 'center', paddingHorizontal: 8, borderBottomWidth: 2 },
   startCooking: { minHeight: 48, alignSelf: 'flex-start', justifyContent: 'center', paddingHorizontal: 16, borderRadius: 10 },
-  shareButton: { minHeight: 44, alignSelf: 'flex-start', justifyContent: 'center', borderWidth: 1, borderRadius: 10, paddingHorizontal: 14 },
   meta: { fontSize: 14 },
   photo: { width: '100%', height: 220, borderRadius: 14, backgroundColor: '#d5d5cd' },
   description: { fontSize: 16, lineHeight: 24 },
@@ -345,10 +344,16 @@ const styles = StyleSheet.create({
   tag: { borderWidth: 1, borderRadius: 16, paddingVertical: 6, paddingHorizontal: 10 },
   sectionTitle: { fontSize: 23, fontWeight: '700' },
   group: { gap: 12 },
+  optionsCard: { borderWidth: 1, borderRadius: 12, overflow: 'hidden' },
+  optionsToggle: { minHeight: 48, flexDirection: 'row', alignItems: 'center', gap: 10, paddingHorizontal: 12 },
+  optionsTitle: { fontSize: 15, fontWeight: '700' },
+  optionsSummary: { flex: 1, fontSize: 13 },
+  optionsChevron: { fontSize: 18, fontWeight: '700' },
+  optionsContent: { gap: 16, padding: 12, paddingTop: 4 },
   groupTitle: { fontSize: 18, fontWeight: '700' },
   methodChoices: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
   methodChip: { minHeight: 44, justifyContent: 'center', borderWidth: 1, borderRadius: 10, paddingHorizontal: 12 },
-  measurements: { borderWidth: 1, borderRadius: 14, padding: 16, gap: 14 },
+  measurements: { borderWidth: 1, borderRadius: 14, padding: 12, gap: 10 },
   servingControls: { flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: 8 },
   servingInput: { minWidth: 80, minHeight: 44, borderWidth: 1, borderRadius: 8, paddingHorizontal: 10, fontSize: 16 },
   scaleButton: { minWidth: 44, minHeight: 44, justifyContent: 'center', alignItems: 'center', borderWidth: 1, borderRadius: 8 },

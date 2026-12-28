@@ -54,7 +54,7 @@ it('searches and filters the synthetic cookbook, opens a detail, and keeps searc
   await view.findByText('On the stove');
   expect(view.getByText('A short synthetic recipe for native UI checks.')).toBeTruthy();
   expect(testRouter.canGoBack()).toBe(true);
-  await fireEvent.press(view.getByRole('button', { name: '← Cookbook' }));
+  await fireEvent.press(view.getByRole('button', { name: 'Back to cookbook' }));
   await waitFor(() => expect(view.getPathname()).toBe('/'));
   expect(view.getByPlaceholderText('Search recipes…').props.value).toBe('beans');
   expect(view.getPathname()).toBe('/');

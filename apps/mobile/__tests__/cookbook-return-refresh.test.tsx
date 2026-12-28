@@ -70,7 +70,7 @@ it('refreshes every loaded page after detail return while preserving search and 
 
   await fireEvent.press(view.getByRole('button', { name: 'Open Library recipe 0' }));
   await view.findByText('On the stove');
-  await fireEvent.press(view.getByRole('button', { name: '← Cookbook' }));
+  await fireEvent.press(view.getByRole('button', { name: 'Back to cookbook' }));
   await waitFor(() => expect(beansFirstPageCalls).toBe(2));
   const loadMoreCallsBeforeRefresh = jest.mocked(searchRecipes).mock.calls.filter(([criteria]) => criteria.query === 'beans' && criteria.offset === 60).length;
   await fireEvent.press(view.getByRole('button', { name: 'Load more recipes' }));

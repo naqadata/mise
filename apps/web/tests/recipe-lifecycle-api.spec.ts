@@ -64,10 +64,12 @@ test('downloads canonical bytes and refreshes a populated library after deletion
   });
   let pageLoads = 0;
   page.on('load', () => pageLoads++);
+  await page.setViewportSize({ width: 390, height: 844 });
   await page.goto(origin);
   const card = page.getByRole('button', { name: new RegExp(fixture.recipe.title) });
   await expect(card).toBeVisible();
   await card.click();
+  await page.locator('summary[aria-label="More recipe actions"]').click();
   const [download] = await Promise.all([page.waitForEvent('download'), page.getByRole('link', { name: 'Export JSON' }).click()]);
   const downloadPath = await download.path();
   expect(downloadPath).not.toBeNull();
@@ -75,13 +77,15 @@ test('downloads canonical bytes and refreshes a populated library after deletion
 
   // Change the saved revision after opening detail, so the first delete must fail.
   expect((await request.put(recipeUrl, { headers: { ...headers, 'If-Match': '"1"' }, data: fixture })).status()).toBe(204);
+  if (!(await page.getByRole('button', { name: 'Delete recipe' }).isVisible())) await page.locator('summary[aria-label="More recipe actions"]').click();
   await page.getByRole('button', { name: 'Delete recipe' }).click();
   await page.getByRole('button', { name: 'Delete permanently' }).click();
   await expect(page.getByRole('alert')).toContainText('changed since');
   await page.getByRole('button', { name: 'Cancel', exact: true }).click();
-  await page.getByRole('button', { name: '← Cookbook' }).click();
+  await page.getByRole('button', { name: 'Back to cookbook' }).click();
   await expect(card).toBeVisible();
   await card.click();
+  if (!(await page.getByRole('button', { name: 'Delete recipe' }).isVisible())) await page.locator('summary[aria-label="More recipe actions"]').click();
   await page.getByRole('button', { name: 'Delete recipe' }).click();
   await page.getByRole('button', { name: 'Delete permanently' }).click();
   await expect(page.getByRole('heading', { name: 'Cookbook', level: 1 })).toBeVisible();

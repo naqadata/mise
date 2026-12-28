@@ -9,7 +9,7 @@ it('returns from the actual Mise recipe route to Library after normal navigation
   await testRouter.push('/recipe/recipe-1');
   await view.findByText('Skillet beans');
   expect(testRouter.canGoBack()).toBe(true);
-  fireEvent.press(view.getByRole('button', { name: '← Cookbook' }));
+  fireEvent.press(view.getByRole('button', { name: 'Back to cookbook' }));
   await view.findByText('Search your recipes');
   expect(view.getPathname()).toBe('/');
 });
