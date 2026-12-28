@@ -15,7 +15,7 @@ pnpm --filter @mise/mobile exec expo prebuild --platform android --clean
 pnpm --filter @mise/mobile exec expo run:android --device <adb-device-id>
 ```
 
-Edit `apps/mobile/.env` before running this sequence if the example origin is not the deployment you use. `expo prebuild --clean` deletes and regenerates the existing Android project from Expo config, then `expo run:android` builds and installs the development client. Start Metro with `pnpm --filter @mise/mobile start` when it is not already running; use the development client to load the JS bundle. For a signed release use `just apk`, `just apk-install [SERIAL|all]`, or `just apk-deploy [SERIAL|all]`; see [release signing and distribution](mise-71-android-release-and-acceptance.md).
+Edit `apps/mobile/.env` before running this sequence if the example origin is not the deployment you use. `expo prebuild --clean` deletes and regenerates the existing Android project from Expo config, then `expo run:android` builds and installs the development client. Start Metro with `pnpm --filter @mise/mobile start` when it is not already running; use the development client to load the JS bundle. For a signed release use `just apk`, `just apk-install [SERIAL|all]`, or `just apk-deploy [SERIAL|all]`; see [release signing and distribution](mise-71-android-release-and-acceptance.md) and the [local APK build cache and timing guide](mise-86-apk-build-performance.md).
 
 The same build-time value sets the app request origin and Android release cleartext hostname allowlist. Missing, malformed, credential-bearing, or non-origin values fail Expo configuration. Public Expo variables are bundled into the app and must never contain credentials. Changing the deployment endpoint requires rebuilding the APK.
 

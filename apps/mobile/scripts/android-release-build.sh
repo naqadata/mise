@@ -45,11 +45,24 @@ export MISE_ANDROID_STORE_PASSWORD="$KEYSTORE_PASSWORD"
 export MISE_ANDROID_KEY_ALIAS="$KEY_ALIAS"
 export MISE_ANDROID_KEY_PASSWORD="$KEYSTORE_PASSWORD"
 
+ANDROID_ABIS="${MISE_ANDROID_ABIS:-arm64-v8a}"
+if [[ ! "$ANDROID_ABIS" =~ ^[a-z0-9_-]+(,[a-z0-9_-]+)*$ ]]; then
+  echo "MISE_ANDROID_ABIS must be a comma-separated list of Android ABIs without spaces." >&2
+  exit 1
+fi
+IFS=',' read -r -a ANDROID_ABI_LIST <<< "$ANDROID_ABIS"
+for abi in "${ANDROID_ABI_LIST[@]}"; do
+  case "$abi" in
+    armeabi-v7a|arm64-v8a|x86|x86_64) ;;
+    *) echo "Unsupported MISE_ANDROID_ABIS entry: $abi" >&2; exit 1 ;;
+  esac
+done
+
 cd "$REPOSITORY_ROOT"
-pnpm --filter @mise/mobile exec expo prebuild --platform android --clean --no-install
+python3 "$MOBILE_DIR/scripts/android-prebuild.py"
 (
   cd "$MOBILE_DIR/android"
-  ./gradlew --no-daemon :app:assembleRelease
+  ./gradlew --build-cache "-PreactNativeArchitectures=$ANDROID_ABIS" :app:assembleRelease
 )
 
 "$MOBILE_DIR/scripts/android-release-verify.sh"

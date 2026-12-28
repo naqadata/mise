@@ -35,6 +35,20 @@ def run_workflow(monkeypatch, tmp_path, devices, action="install", target="", *,
     return calls
 
 
+def test_parse_adb_devices_preserves_spaces_in_duplicate_wireless_serial():
+    output = (
+        "List of devices attached\n"
+        "adb-device-serial device product:phone model:phone device:phone\n"
+        "adb-device-serial (2)._adb-tls-connect._tcp device product:phone model:phone device:phone\n"
+        "adb-offline (3)._adb-tls-connect._tcp offline\n"
+    )
+    assert apk.parse_adb_devices(output) == [
+        ("adb-device-serial", "device"),
+        ("adb-device-serial (2)._adb-tls-connect._tcp", "device"),
+        ("adb-offline (3)._adb-tls-connect._tcp", "offline"),
+    ]
+
+
 @pytest.mark.parametrize("devices,target", [("", ""), ("a unauthorized\n", ""), ("a offline\n", "all"), ("a device\n", "missing"), ("a device\nb device\n", "")])
 def test_selection_rejects_before_build(monkeypatch, tmp_path, devices, target):
     calls = run_workflow(monkeypatch, tmp_path, devices, "deploy", target)
