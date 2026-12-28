@@ -16,7 +16,7 @@ The signed release workflow is:
 3. Build and verify a release APK. The script runs a clean Expo Android prebuild so the application endpoint and generated network policy use the current `.env` value, loads the signing password directly from Keychain, signs the APK, and checks its certificate:
 
    ```sh
-   apps/mobile/scripts/android-release-build.sh
+   just apk
    ```
 
 4. After the PR is merged, check out the exact current, clean `origin/main` commit and prepare the private draft distribution. The helper builds a fresh signed APK from that checkout, verifies its package, configured version name and code, and signing certificate, then creates the draft tag explicitly at the same validated commit:
@@ -25,7 +25,7 @@ The signed release workflow is:
    apps/mobile/scripts/android-release-publish.sh android-v1.0.1
    ```
 
-5. Paul reviews the private draft, then publishes it for repository collaborators. Install or update from its APK with `adb install -r app-release.apk` or the Android package installer. Do not uninstall the app; that would delete app-private sessions, favorites, timers and offline cache. The build script and draft helper both read the expected Android version name, version code and package from `apps/mobile/app.json`.
+5. Paul reviews the private draft, then publishes it for repository collaborators. Install or update the locally built artifact with `just apk-install` (or `just apk-install SERIAL` / `just apk-install all`). `just apk-deploy` selects devices first, builds once and installs the fresh verified artifact. For multiple devices, choose interactively or specify a serial or `all`; offline and unauthorized devices are skipped and reported. Do not uninstall the app; that would delete app-private sessions, favorites, timers and offline cache. The build script and draft helper both read the expected Android version name, version code and package from `apps/mobile/app.json`.
 
 The release signing plugin fails `assembleRelease` when signing variables are absent and only reads passwords from the process environment. They are not written to app config, `gradle.properties`, logs, source control or the APK. Local signing material is kept under `~/Library/Application Support/Mise/Android/` with a restrictive file mode. The password is stored in the macOS login Keychain under `com.naqadata.mise.android-release`.
 
