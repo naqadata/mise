@@ -62,6 +62,7 @@ it('refreshes every loaded page after detail return while preserving search and 
 
   const view = await renderRouter(miseRoutes, { initialUrl: '/' });
   await view.findByText('Skillet beans');
+  await fireEvent.press(view.getByRole('button', { name: 'Search' }));
   await fireEvent.changeText(view.getByPlaceholderText('Search recipes…'), 'beans');
   await view.findByText('Library recipe 0');
   await fireEvent.press(view.getByRole('button', { name: 'Load more recipes' }));

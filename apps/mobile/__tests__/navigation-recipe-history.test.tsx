@@ -5,11 +5,11 @@ jest.mock('../src/cookbook/cookbookApi', () => require('../testUtils/cookbookApi
 afterEach(async () => { await cleanup(); });
 it('returns from the actual Mise recipe route to Library after normal navigation', async () => {
   const view = await renderRouter(miseRoutes, { initialUrl: '/' });
-  await view.findByText('Search your recipes');
+  await view.findByRole('button', { name: 'Search' });
   await testRouter.push('/recipe/recipe-1');
   await view.findByText('Skillet beans');
   expect(testRouter.canGoBack()).toBe(true);
   fireEvent.press(view.getByRole('button', { name: 'Back to cookbook' }));
-  await view.findByText('Search your recipes');
+  await view.findByRole('button', { name: 'Search' });
   expect(view.getPathname()).toBe('/');
 });

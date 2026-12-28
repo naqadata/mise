@@ -57,6 +57,7 @@ it('ignores both stale page results and stale page errors after newer criteria s
   await fireEvent.press(view.getByRole('button', { name: 'Load more recipes' }));
   await waitFor(() => expect(searchRecipes).toHaveBeenLastCalledWith(expect.objectContaining({ offset: 30, query: '' }), expect.anything()));
 
+  await fireEvent.press(view.getByRole('button', { name: 'Search' }));
   await fireEvent.changeText(view.getByPlaceholderText('Search recipes…'), 'fresh');
   await view.findByText('Fresh recipe 0');
   oldPage.resolve(result([staleItem], 31));
@@ -81,6 +82,7 @@ it('keeps an active normalized search when raw edits normalize back before debou
   const view = await renderRouter(miseRoutes, { initialUrl: '/' });
   await waitFor(() => expect(searchRecipes).toHaveBeenCalledTimes(2));
   const initialCallCount = jest.mocked(searchRecipes).mock.calls.length;
+  await fireEvent.press(view.getByRole('button', { name: 'Search' }));
   const input = view.getByPlaceholderText('Search recipes…');
 
   await fireEvent.changeText(input, '   ');
@@ -98,6 +100,7 @@ it('keeps the active search when rapid query edits return to its normalized valu
   const view = await renderRouter(miseRoutes, { initialUrl: '/' });
   await waitFor(() => expect(searchRecipes).toHaveBeenCalledTimes(2));
   const initialCallCount = jest.mocked(searchRecipes).mock.calls.length;
+  await fireEvent.press(view.getByRole('button', { name: 'Search' }));
   const input = view.getByPlaceholderText('Search recipes…');
   await fireEvent.changeText(input, 'different query');
   pending.resolve(result([matchingItem], 1));

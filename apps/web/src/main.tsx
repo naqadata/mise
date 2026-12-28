@@ -2,7 +2,6 @@ import { StrictMode, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client';
 import './styles.css';
 import { ImportRecipe } from './ImportRecipe';
-import { Field } from './components/ui';
 import { RecipeDetail } from './RecipeDetail';
 import { RecipeEditor } from './RecipeEditor';
 import { KitchenTimersProvider, useKitchenTimers } from './KitchenTimers';
@@ -29,11 +28,17 @@ function readFavoriteIds(): string[] {
   } catch { return []; }
 }
 
+function Icon({ name }: { name: 'grid' | 'list' | 'search' | 'filters' }) {
+  return <svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">{name === 'grid' ? <><rect x="3" y="3" width="7" height="7" /><rect x="14" y="3" width="7" height="7" /><rect x="3" y="14" width="7" height="7" /><rect x="14" y="14" width="7" height="7" /></> : name === 'list' ? <><path d="M9 6h12M9 12h12M9 18h12" /><path d="M3 6h2M3 12h2M3 18h2" /></> : name === 'search' ? <><circle cx="11" cy="11" r="7" /><path d="m16 16 5 5" /></> : <><path d="M4 6h16M4 12h16M4 18h16" /><path d="M8 4v4M16 10v4M10 16v4" /></>}</svg>;
+}
+
 function App() {
   const kitchenTimers = useKitchenTimers();
   const [theme, setTheme] = useState(document.documentElement.dataset.theme ?? 'system');
   const [section, setSection] = useState<Section>(() => new URLSearchParams(location.search).has('editor') ? 'editor' : new URLSearchParams(location.search).has('recipe') ? 'detail' : 'cookbook');
   const [query, setQuery] = useState('');
+  const [searchOpen, setSearchOpen] = useState(false);
+  const searchRef = useRef<HTMLInputElement>(null);
   const [debouncedQuery, setDebouncedQuery] = useState('');
   const [libraryView, setLibraryView] = useState<LibraryView>(readLibraryView);
   const [selectedCategory, setSelectedCategory] = useState('');
@@ -330,12 +335,19 @@ function App() {
         </div>
         {section === 'editor' ? <RecipeEditor id={new URLSearchParams(location.search).get('editor') === 'new' ? undefined : new URLSearchParams(location.search).get('editor') || undefined} duplicateId={new URLSearchParams(location.search).get('duplicate') || undefined} onCancel={cancelEditor} onSaved={editorSaved} /> : section === 'detail' ? <RecipeDetail id={new URLSearchParams(location.search).get('recipe') || ''} favorite={favoriteIds.includes(new URLSearchParams(location.search).get('recipe') || '')} favoriteError={favoriteError} onToggleFavorite={() => toggleFavorite(new URLSearchParams(location.search).get('recipe') || '')} onBack={editorCancel} onEdit={() => openEditor(new URLSearchParams(location.search).get('recipe') || undefined)} onDuplicate={() => duplicateRecipe(new URLSearchParams(location.search).get('recipe') || '')} /> : ['cookbook', 'favorites', 'recent'].includes(section) ? <>
           {favoriteError && <p role="alert">{favoriteError}</p>}
-          <div className="library-search-toolbar">
-            <Field className="search-field" id="recipe-search" label="Search your recipes" type="search"
-              placeholder="Search recipes…" value={query} onChange={event => setQuery(event.target.value)} />
-            <button ref={filtersTriggerRef} type="button" className="filters-trigger" aria-expanded={filtersOpen} aria-controls="library-filters-dialog" onClick={() => setFiltersOpen(true)}>
-              Filters &amp; sort <span className={activeFilterCount ? 'filter-count active' : 'filter-count'} aria-label={`${activeFilterCount} active filters`}>{activeFilterCount}</span>
-            </button>
+          <div className="compact-toolbar">
+            <div className="view-switch" role="group" aria-label="Recipe layout">
+              <button type="button" aria-label="Grid" title="Grid" aria-pressed={libraryView === 'grid'} onClick={() => changeLibraryView('grid')}><Icon name="grid" /></button>
+              <button type="button" aria-label="List" title="List" aria-pressed={libraryView === 'list'} onClick={() => changeLibraryView('list')}><Icon name="list" /></button>
+            </div>
+            <p className="compact-count" role="status">{recipesLoading ? 'Updating…' : `${visibleRecipes.length} of ${total} ${total === 1 ? 'recipe' : 'recipes'}`}</p>
+            <div className="toolbar-actions">
+              <button type="button" className="toolbar-icon" aria-label="Search" title="Search" aria-expanded={searchOpen} aria-controls="recipe-search-panel" data-active={Boolean(query)} onClick={() => { if (searchOpen) { searchRef.current?.blur(); setSearchOpen(false); } else { setSearchOpen(true); requestAnimationFrame(() => searchRef.current?.focus()); } }}><Icon name="search" />{query && <span className="query-indicator" />}</button>
+              <button ref={filtersTriggerRef} type="button" className="toolbar-icon filters-trigger" aria-label={`Filters & sort, ${activeFilterCount} active filters`} title="Filters & sort" aria-expanded={filtersOpen} aria-controls="library-filters-dialog" onClick={() => setFiltersOpen(true)}><Icon name="filters" /><span className={activeFilterCount ? 'filter-count active' : 'filter-count'} aria-label={`${activeFilterCount} active filters`}>{activeFilterCount}</span></button>
+            </div>
+          </div>
+          <div id="recipe-search-panel" className="search-disclosure" data-open={searchOpen} inert={!searchOpen}>
+            <div className="search-disclosure-inner"><div className="compact-search"><input ref={searchRef} aria-label="Search your recipes" type="search" placeholder="Search recipes…" value={query} onChange={event => setQuery(event.target.value)} />{query && <button type="button" aria-label="Clear search" onClick={() => { setQuery(''); searchRef.current?.focus(); }}>×</button>}</div></div>
           </div>
           {filtersOpen && <div className="filters-overlay" onMouseDown={event => { if (event.target === event.currentTarget) closeFilters(); }}>
             <section ref={filtersDialogRef} id="library-filters-dialog" className="filters-dialog" role="dialog" aria-modal="true" aria-labelledby="filters-heading">
@@ -356,10 +368,6 @@ function App() {
           </div>}
           <section className="library-results" aria-live="polite">
           {recipesLoading && !preserveResultsWhileLoading ? <p className="empty-state" role="status">Loading your recipes…</p> : recipesError ? <p className="empty-state" role="alert">{recipesError}</p> : <>
-            <div className="library-toolbar"><p className="library-count" role="status" aria-live="polite">{recipesLoading ? 'Updating recipes…' : `${visibleRecipes.length} of ${total} ${total === 1 ? 'recipe' : 'recipes'}`}</p><div className="view-switch" role="group" aria-label="Recipe layout">
-              <button aria-pressed={libraryView === 'grid'} onClick={() => changeLibraryView('grid')}>Grid</button>
-              <button aria-pressed={libraryView === 'list'} onClick={() => changeLibraryView('list')}>List</button>
-            </div></div>
             {visibleRecipes.length ? <div className={`recipe-library ${libraryView === 'list' ? 'recipe-library-list' : ''}`} aria-label="Recipes">
               {visibleRecipes.map(item => <article className="recipe-card" key={item.id}>
                 <button className="recipe-card-open" onClick={() => openRecipe(item.id)}><span className="eyebrow">{categoryLabelByIdentity.get(categoryIdentities[item.id]) || 'RECIPE'}</span><strong>{item.payload.recipe.title}</strong>

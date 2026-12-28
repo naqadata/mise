@@ -18,6 +18,8 @@ for (const viewport of [
     const mobileNav = page.locator('.mobile-nav');
     expect(await desktopNav.isVisible()).toBe(viewport.width >= 720);
     expect(await mobileNav.isVisible()).toBe(viewport.width < 720);
+    await expect(page.getByRole('searchbox', { name: /search your recipes/i })).toBeHidden();
+    await page.getByRole('button', { name: 'Search', exact: true }).click();
     await expect(page.getByRole('searchbox', { name: /search your recipes/i })).toBeVisible();
     await page.getByRole('button', { name: 'Favorites' }).last().click();
     await expect(page.getByRole('heading', { name: 'Favorites', level: 1 })).toBeVisible();

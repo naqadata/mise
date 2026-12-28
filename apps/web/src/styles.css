@@ -634,3 +634,22 @@ textarea::placeholder { color: var(--muted); opacity: 1; }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { scroll-behavior: auto !important; animation-duration: 0.01ms !important; animation-iteration-count: 1 !important; transition-duration: 0.01ms !important; }
 }
+
+.compact-toolbar { display:flex; align-items:center; gap:8px; margin: 16px 0 8px; min-width:0; }
+.compact-toolbar .view-switch { flex:none; }
+.compact-toolbar .view-switch button, .toolbar-icon { width:44px; height:44px; padding:0; display:inline-flex; align-items:center; justify-content:center; position:relative; }
+.compact-count { flex:1; min-width:0; margin:0; color:var(--muted); font-size:12px; white-space:nowrap; text-align:center; }
+.toolbar-actions { display:flex; gap:4px; }
+.toolbar-icon { border:1px solid var(--divider); border-radius:8px; color:var(--ink); background:var(--surface); }
+.toolbar-icon[aria-expanded="true"], .toolbar-icon[data-active="true"] { color:var(--accent-text); outline:2px solid var(--accent-text); outline-offset:-2px; }
+.toolbar-icon .filter-count { position:absolute; right:-3px; top:-5px; font-size:10px; }
+.query-indicator { position:absolute; right:5px; top:5px; width:7px; height:7px; border-radius:50%; background:currentColor; }
+.search-disclosure { display:grid; grid-template-rows:0fr; opacity:0; transition:grid-template-rows 180ms ease, opacity 180ms ease; }
+.search-disclosure[data-open="true"] { grid-template-rows:1fr; opacity:1; }
+.search-disclosure-inner { overflow:hidden; min-height:0; }
+.compact-search { display:flex; align-items:center; margin-bottom:12px; border:1px solid var(--divider); border-radius:8px; background:var(--surface); }
+.compact-search input { min-width:0; flex:1; min-height:44px; padding:8px 12px; color:var(--ink); background:transparent; border:0; font:inherit; }
+.compact-search button { min-width:44px; min-height:44px; background:transparent; border:0; color:var(--ink); font-size:24px; }
+@media (prefers-reduced-motion: reduce) { .search-disclosure { transition:none; } }
+.search-disclosure:not([data-open="true"]) .search-disclosure-inner { visibility:hidden; }
+.compact-search input::-webkit-search-cancel-button { display:none; }
