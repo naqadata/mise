@@ -249,6 +249,81 @@ test('keeps fractional yields exact, multipliers reversible, and non-serving yie
   await expect(page.getByText(/Measurement conversion remains available/)).toBeVisible();
 });
 
+test('scales an explicitly structured count yield and resets to its canonical quantity', async ({ page }) => {
+  const sandwichRecord = { ...record, id: 'synthetic-count-yield', payload: { recipe: { ...record.payload.recipe,
+    title: 'Synthetic Sandwiches',
+    yield: { display: '2 sandwiches', measurement: { quantity: { kind: 'exact' as const, value: { n: 2, d: 1 } }, unit: 'count', approximate: false } },
+    ingredientGroups: [{ items: [
+      { id: 'chicken', name: 'chicken', display: '450 g chicken', measurement: { quantity: { kind: 'exact' as const, value: { n: 450, d: 1 } }, unit: 'g', approximate: false } },
+      { id: 'oil', name: 'olive oil', display: '14.8 ml olive oil', measurement: { quantity: { kind: 'exact' as const, value: { n: 74, d: 5 } }, unit: 'ml', approximate: false } },
+      { id: 'salt', name: 'kosher salt', display: '¾ tsp kosher salt', measurement: { quantity: { kind: 'exact' as const, value: { n: 3, d: 4 } }, unit: 'tsp_us', approximate: false } },
+      { id: 'pepper', name: 'black pepper', display: '½ tsp black pepper', measurement: { quantity: { kind: 'exact' as const, value: { n: 1, d: 2 } }, unit: 'tsp_us', approximate: false } },
+      { id: 'garlic', name: 'garlic powder', display: '¾ tsp garlic powder', measurement: { quantity: { kind: 'exact' as const, value: { n: 3, d: 4 } }, unit: 'tsp_us', approximate: false } },
+      { id: 'onion', name: 'onion powder', display: '¼ tsp onion powder', measurement: { quantity: { kind: 'exact' as const, value: { n: 1, d: 4 } }, unit: 'tsp_us', approximate: false } },
+      { id: 'paprika', name: 'sweet paprika', display: '¼ tsp sweet paprika', measurement: { quantity: { kind: 'exact' as const, value: { n: 1, d: 4 } }, unit: 'tsp_us', approximate: false } },
+      { id: 'thyme', name: 'dried thyme', display: '¼ tsp dried thyme', measurement: { quantity: { kind: 'exact' as const, value: { n: 1, d: 4 } }, unit: 'tsp_us', approximate: false } },
+      { id: 'chips', name: 'pecan wood chips', display: '¼ cup pecan wood chips', measurement: { quantity: { kind: 'exact' as const, value: { n: 1, d: 4 } }, unit: 'cup_us', approximate: false }, optional: true },
+      { id: 'buns', name: 'buns', display: '2 buns', measurement: { quantity: { kind: 'exact' as const, value: { n: 2, d: 1 } }, unit: 'count', approximate: false } },
+      { id: 'pickles', name: 'pickle spears', display: '2 pickle spears', measurement: { quantity: { kind: 'exact' as const, value: { n: 2, d: 1 } }, unit: 'item', approximate: false } },
+      { id: 'stock', name: 'stock', display: '59.147 ml stock', measurement: { quantity: { kind: 'exact' as const, value: { n: 473176473, d: 8000000 } }, unit: 'ml', approximate: false } },
+    ] }],
+    instructionGroups: [{ name: 'Prepare', steps: [{ id: 'sandwich-step', text: 'Brush chicken with olive oil and add pecan wood chips.', content: [
+      { kind: 'text', text: 'Brush chicken with ' },
+      { kind: 'ingredient_quantity', id: 'oil-reference', ingredientId: 'oil', original: '14.8 ml olive oil', quantity: { kind: 'full' } },
+      { kind: 'text', text: ' and add ' },
+      { kind: 'ingredient_quantity', id: 'chips-reference', ingredientId: 'chips', original: '¼ cup pecan wood chips', quantity: { kind: 'full' } },
+      { kind: 'text', text: '.' },
+    ] }] }],
+  } } };
+  const canonicalQuantities = JSON.stringify(sandwichRecord.payload.recipe.ingredientGroups);
+  await page.route('**/api/**', route => {
+    const path = new URL(route.request().url()).pathname;
+    if (path === '/api/health') return route.fulfill({ json: { service: 'mise-api', status: 'ok' } });
+    if (path === `/api/recipes/${sandwichRecord.id}`) return route.fulfill({ json: sandwichRecord });
+    return route.abort();
+  });
+  await page.goto(`/?recipe=${sandwichRecord.id}`);
+  await expect(page.getByLabel('Servings')).toHaveValue('2');
+  await expect(page.getByText('450 g chicken')).toBeVisible();
+  await expect(page.getByText('1 tbsp olive oil')).toBeVisible();
+  for (const quantity of ['3/4 tsp kosher salt', '1/2 tsp black pepper', '3/4 tsp garlic powder', '1/4 tsp onion powder', '1/4 tsp sweet paprika', '1/4 tsp dried thyme', '1/4 cup pecan wood chips', '2 buns', '2 pickle spears']) {
+    await expect(page.getByText(quantity)).toBeVisible();
+  }
+  await expect(page.getByText('2 fl oz stock')).toBeVisible();
+  await expect(page.locator('.instruction-list li').first()).toContainText('1 tbsp (original phrase “14.8 ml olive oil”)');
+  await expect(page.locator('.instruction-list li').first()).toContainText('1/4 cup (original phrase “¼ cup pecan wood chips”)');
+  await page.getByLabel('Servings').fill('4');
+  await expect(page.getByText('900 g chicken')).toBeVisible();
+  await expect(page.getByText('2 tbsp olive oil')).toBeVisible();
+  await expect(page.getByText('1 1/2 tsp kosher salt')).toBeVisible();
+  await expect(page.getByText('1 tsp black pepper')).toBeVisible();
+  await expect(page.getByText('1 1/2 tsp garlic powder')).toBeVisible();
+  await expect(page.getByText('1/2 tsp onion powder')).toBeVisible();
+  await expect(page.getByText('1/2 tsp sweet paprika')).toBeVisible();
+  await expect(page.getByText('1/2 tsp dried thyme')).toBeVisible();
+  await expect(page.getByText('1/2 cup pecan wood chips')).toBeVisible();
+  await expect(page.getByText('4 buns')).toBeVisible();
+  await expect(page.getByText('4 pickle spears')).toBeVisible();
+  await expect(page.getByText('4 fl oz stock')).toBeVisible();
+  await expect(page.locator('.instruction-list li').first()).toContainText('2 tbsp (adjusted from original reference “14.8 ml olive oil”)');
+  await expect(page.locator('.instruction-list li').first()).toContainText('1/2 cup (adjusted from original reference “¼ cup pecan wood chips”)');
+  await page.getByLabel('Measurements').selectOption('metric');
+  await expect(page.getByText('29.6 ml olive oil')).toBeVisible();
+  await expect(page.getByText('118 ml pecan wood chips')).toBeVisible();
+  await expect(page.getByText('118 ml stock')).toBeVisible();
+  await page.getByLabel('Measurements').selectOption('preferred');
+  await expect(page.getByText('2 tbsp olive oil')).toBeVisible();
+  await page.getByLabel('Preferred volume units').selectOption('metric');
+  await expect(page.getByText('29.6 ml olive oil')).toBeVisible();
+  await expect(page.getByText('118 ml pecan wood chips')).toBeVisible();
+  await page.getByLabel('Preferred volume units').selectOption('us');
+  await expect(page.getByText('1/2 cup pecan wood chips')).toBeVisible();
+  expect(JSON.stringify(sandwichRecord.payload.recipe.ingredientGroups)).toBe(canonicalQuantities);
+  await page.getByLabel('Servings').fill('2');
+  await expect(page.getByText('450 g chicken')).toBeVisible();
+  await expect(page.getByText('1 tbsp olive oil')).toBeVisible();
+});
+
 test('disables out-of-bounds quick multipliers and marks a cleared serving count invalid', async ({ page }) => {
   const boundedRecord = { ...record, id: 'synthetic-bounded-serving-count', payload: { recipe: { ...record.payload.recipe, ingredientGroups: [{ items: [
     { id: 'yeast', name: 'yeast', display: '⅛ tsp yeast', measurement: { quantity: { kind: 'exact', value: { n: 1, d: 8 } }, unit: 'tsp_us', approximate: false } },
