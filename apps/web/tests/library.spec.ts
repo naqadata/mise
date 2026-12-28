@@ -175,20 +175,21 @@ test('filter disclosure resets criteria without clearing search or view and supp
 });
 
 test('favorites persist across library, detail, reload, and recent navigation', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
   await mockLibrary(page);
   await page.goto('/');
   await page.locator('.recipe-card').filter({ hasText: 'Garden soup' }).getByRole('button', { name: 'Add to favorites' }).click();
   await expect.poll(() => page.evaluate(() => localStorage.getItem('mise.favoriteIds'))).toBe('["soup"]');
-  await page.locator('.sidebar').getByRole('button', { name: 'Favorites' }).click();
+  await page.getByRole('button', { name: 'Favorites', exact: true }).click();
   await expect(page.getByRole('button', { name: /Garden soup/ })).toBeVisible();
   await expect(page.getByRole('button', { name: /Morning bread/ })).toHaveCount(0);
   await page.getByRole('button', { name: /Garden soup/ }).click();
-  await page.getByRole('button', { name: '★ Remove favorite' }).click();
-  await page.getByRole('button', { name: '← Cookbook' }).click();
+  await page.getByRole('button', { name: 'Remove favorite' }).click();
+  await page.getByRole('button', { name: 'Back to cookbook' }).click();
   await expect.poll(() => page.evaluate(() => localStorage.getItem('mise.favoriteIds'))).toBe('[]');
   await page.reload();
   await expect(page.getByRole('button', { name: /Garden soup/ })).toBeVisible();
-  await page.locator('.sidebar').getByRole('button', { name: 'Recently added' }).click();
+  await page.getByRole('button', { name: 'Recently added', exact: true }).click();
   await expect(page.getByRole('heading', { name: 'Recently added' })).toBeVisible();
 });
 
@@ -271,6 +272,7 @@ test('Favorites and Recently added use section criteria for every page with comb
 });
 
 test('explicit return refreshes a paged Favorites list after unfavoriting and restores scroll after response', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
   const items = Array.from({ length: 120 }, (_, index) => ({ id: `return-${String(index).padStart(3, '0')}`, payload: { recipe: { ...source.recipe, title: `Return recipe ${String(index).padStart(3, '0')}`, category: 'Dinner' } } }));
   const favoriteIds = items.map(item => item.id);
   let searchCount = 0;
@@ -294,7 +296,7 @@ test('explicit return refreshes a paged Favorites list after unfavoriting and re
   });
   await page.goto('/');
   const favoritesResponse = page.waitForResponse(response => response.url().includes('/api/recipes/search') && response.request().postDataJSON()?.favorites_only === true && response.request().postDataJSON()?.offset === 0);
-  await page.locator('.sidebar').getByRole('button', { name: 'Favorites' }).click();
+  await page.getByRole('button', { name: 'Favorites', exact: true }).click();
   await favoritesResponse;
   await expect(page.getByText('100 of 120 recipes')).toBeVisible();
   await page.getByRole('button', { name: 'Load more recipes' }).click();
@@ -303,8 +305,8 @@ test('explicit return refreshes a paged Favorites list after unfavoriting and re
   await target.scrollIntoViewIfNeeded();
   const savedScroll = await page.evaluate(() => window.scrollY);
   await target.click();
-  await page.getByRole('button', { name: '★ Remove favorite' }).click();
-  await page.getByRole('button', { name: '← Cookbook' }).click();
+  await page.getByRole('button', { name: 'Remove favorite' }).click();
+  await page.getByRole('button', { name: 'Back to cookbook' }).click();
   await expect(page.getByRole('heading', { name: 'Favorites' })).toBeVisible();
   await expect(target).toBeVisible();
   releaseReturn();

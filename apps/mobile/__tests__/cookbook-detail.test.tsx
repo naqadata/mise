@@ -25,6 +25,7 @@ it('renders method projection and shared quantity behavior on recipe detail', as
   const existingProgress = { stovetop: { activeStepId: 'simmer', checkedIngredientIds: ['beans'] } };
   await AsyncStorage.setItem(methodKey, JSON.stringify({ version: 1, methodProgress: existingProgress, selectedMethodId: 'stovetop' }));
   const view = await renderRouter(miseRoutes, { initialUrl: `/recipe/${syntheticRecipe.id}` });
+  await fireEvent.press(view.getByRole('button', { name: /Options/ }));
   await view.findByText('On the stove');
   expect(view.getByRole('radio', { name: 'Stovetop · default' }).props.accessibilityState.checked).toBe(true);
   expect(view.getAllByText(/2 cups white beans/).length).toBeGreaterThan(0);
@@ -42,21 +43,37 @@ it('offers in-page jumps between ingredients and instructions', async () => {
   const view = await renderRouter(miseRoutes, { initialUrl: `/recipe/${syntheticRecipe.id}` });
   await view.findByText('On the stove');
   const scrollView = view.getByTestId('page-scroll-view');
+  await fireEvent(view.getByTestId('recipe-section-tabs'), 'layout', { nativeEvent: { layout: { x: 0, y: 0, width: 360, height: 72 } } });
   expect(scrollView.props.stickyHeaderIndices).toEqual([2]);
-  fireEvent(view.getByTestId('recipe-ingredients-section'), 'layout', { nativeEvent: { layout: { x: 0, y: 400, width: 360, height: 600 } } });
-  fireEvent(view.getByTestId('recipe-instructions-section'), 'layout', { nativeEvent: { layout: { x: 0, y: 900, width: 360, height: 900 } } });
+  await fireEvent(view.getByTestId('recipe-ingredients-section'), 'layout', { nativeEvent: { layout: { x: 0, y: 400, width: 360, height: 600 } } });
+  await fireEvent(view.getByTestId('recipe-instructions-section'), 'layout', { nativeEvent: { layout: { x: 0, y: 900, width: 360, height: 900 } } });
 
-  fireEvent.scroll(scrollView, { nativeEvent: { contentOffset: { x: 0, y: 1_050 }, contentSize: { width: 360, height: 1_800 }, layoutMeasurement: { width: 360, height: 800 } } });
-  await fireEvent.press(view.getByRole('button', { name: 'Jump to ingredients' }));
-  expect(scrollTo).toHaveBeenLastCalledWith({ y: 400, animated: true });
+  await fireEvent.scroll(scrollView, { nativeEvent: { contentOffset: { x: 0, y: 1_050 }, contentSize: { width: 360, height: 1_800 }, layoutMeasurement: { width: 360, height: 800 } } });
+  await fireEvent.press(view.getByRole('tab', { name: 'Ingredients' }));
+  expect(view.getByRole('tab', { name: 'Ingredients' }).props.accessibilityState.selected).toBe(true);
+  expect(view.getByRole('tab', { name: 'Instructions' }).props.accessibilityState.selected).toBe(false);
+  expect(scrollTo).toHaveBeenLastCalledWith({ y: 328, animated: true });
 
-  fireEvent.scroll(scrollView, { nativeEvent: { contentOffset: { x: 0, y: 550 }, contentSize: { width: 360, height: 1_800 }, layoutMeasurement: { width: 360, height: 800 } } });
-  await fireEvent.press(view.getByRole('button', { name: 'Jump to instructions' }));
+  await fireEvent.scroll(scrollView, { nativeEvent: { contentOffset: { x: 0, y: 550 }, contentSize: { width: 360, height: 1_800 }, layoutMeasurement: { width: 360, height: 800 } } });
+  await fireEvent.press(view.getByRole('tab', { name: 'Instructions' }));
   expect(scrollTo).toHaveBeenLastCalledWith({ y: 1_050, animated: true });
 
-  fireEvent.scroll(scrollView, { nativeEvent: { contentOffset: { x: 0, y: 1_200 }, contentSize: { width: 360, height: 1_800 }, layoutMeasurement: { width: 360, height: 800 } } });
-  await fireEvent.press(view.getByRole('button', { name: 'Jump to ingredients' }));
+  await fireEvent.scroll(scrollView, { nativeEvent: { contentOffset: { x: 0, y: 1_200 }, contentSize: { width: 360, height: 1_800 }, layoutMeasurement: { width: 360, height: 800 } } });
+  await fireEvent.press(view.getByRole('tab', { name: 'Ingredients' }));
   expect(scrollTo).toHaveBeenLastCalledWith({ y: 550, animated: true });
-  await fireEvent.press(view.getByRole('button', { name: 'Jump to instructions' }));
+  await fireEvent.press(view.getByRole('tab', { name: 'Instructions' }));
+  expect(scrollTo).toHaveBeenLastCalledWith({ y: 1_200, animated: true });
+
+  await fireEvent.scroll(scrollView, { nativeEvent: { contentOffset: { x: 0, y: 1_200 }, contentSize: { width: 360, height: 1_800 }, layoutMeasurement: { width: 360, height: 800 } } });
+  await fireEvent.press(view.getByRole('button', { name: /Options/ }));
+  await fireEvent(view.getByTestId('recipe-ingredients-section'), 'layout', { nativeEvent: { layout: { x: 0, y: 560, width: 360, height: 600 } } });
+  await fireEvent(view.getByTestId('recipe-instructions-section'), 'layout', { nativeEvent: { layout: { x: 0, y: 1_060, width: 360, height: 900 } } });
+  await fireEvent.press(view.getByRole('tab', { name: 'Instructions' }));
+  expect(scrollTo).toHaveBeenLastCalledWith({ y: 1_360, animated: true });
+
+  await fireEvent.press(view.getByRole('button', { name: /Options/ }));
+  await fireEvent(view.getByTestId('recipe-ingredients-section'), 'layout', { nativeEvent: { layout: { x: 0, y: 400, width: 360, height: 600 } } });
+  await fireEvent(view.getByTestId('recipe-instructions-section'), 'layout', { nativeEvent: { layout: { x: 0, y: 900, width: 360, height: 900 } } });
+  await fireEvent.press(view.getByRole('tab', { name: 'Instructions' }));
   expect(scrollTo).toHaveBeenLastCalledWith({ y: 1_200, animated: true });
 });

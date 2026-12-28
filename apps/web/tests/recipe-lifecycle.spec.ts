@@ -22,6 +22,7 @@ test('duplicate requires explicit identical-copy consent and cancel makes no wri
   });
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto(`/?recipe=${id}`);
+  await page.locator('summary[aria-label="More recipe actions"]').click();
   await page.getByRole('button', { name: 'Duplicate' }).click();
   await expect(page.getByRole('heading', { name: 'Duplicate recipe' })).toBeVisible();
   await page.getByRole('button', { name: 'Create recipe' }).click();
@@ -32,6 +33,7 @@ test('duplicate requires explicit identical-copy consent and cancel makes no wri
   expect(confirms).toBe(0);
   await expect(page).toHaveURL(new RegExp(`recipe=${id}`));
   await expect(page.getByRole('heading', { name: fixture.recipe.title })).toBeVisible();
+  if (!(await page.getByRole('button', { name: 'Duplicate' }).isVisible())) await page.locator('summary[aria-label="More recipe actions"]').click();
   await page.getByRole('button', { name: 'Duplicate' }).click();
   await page.getByRole('button', { name: 'Create recipe' }).click();
   await page.getByRole('button', { name: 'Save another copy' }).click();
@@ -52,6 +54,7 @@ test('delete uses the viewed revision, preserves the page on conflict, and allow
   });
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto(`/?recipe=${id}`);
+  await page.locator('summary[aria-label="More recipe actions"]').click();
   await expect(page.getByRole('link', { name: 'Export JSON' })).toHaveAttribute('href', `/api/recipes/${id}/export`);
   await page.getByRole('button', { name: 'Delete recipe' }).click();
   await expect(page.getByRole('dialog')).toContainText(fixture.recipe.title);

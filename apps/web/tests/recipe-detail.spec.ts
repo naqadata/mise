@@ -32,6 +32,24 @@ test('mobile recipe sections scroll with the page and preserve reading position 
   await page.goto('/');
   await page.getByRole('button', { name: /Synthetic Test Supper/ }).click();
   await expect(page.getByRole('heading', { name: 'Synthetic Test Supper' })).toBeVisible();
+  await expect(page.getByRole('navigation', { name: 'Recipe actions' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Back to cookbook' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Add favorite' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Edit recipe' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Start cooking' })).toBeVisible();
+  const options = page.locator('.detail-options');
+  await expect(options.getByRole('button', { name: /Options/ })).toHaveAttribute('aria-expanded', 'false');
+  await expect(options.getByLabel('Servings')).toBeHidden();
+  await options.getByRole('button', { name: /Options/ }).click();
+  await expect(options.getByLabel('Measurements')).toBeVisible();
+  if (await options.getByLabel('Cooking method').count()) await expect(options.getByLabel('Cooking method')).toBeVisible();
+  await page.screenshot({ path: testInfo.outputPath('recipe-detail-mobile-header.png') });
+  const tabWidths = await page.getByRole('tab').evaluateAll(tabs => tabs.map(tab => tab.getBoundingClientRect().width));
+  expect(tabWidths).toHaveLength(2);
+  expect(Math.abs(tabWidths[0] - tabWidths[1])).toBeLessThan(1);
+  await page.locator('summary[aria-label="More recipe actions"]').click();
+  await expect(page.getByRole('link', { name: 'Export JSON' })).toBeVisible();
+  await page.locator('summary[aria-label="More recipe actions"]').click();
   await expect(page.getByText('Synthetic note, separate from instructions.')).toBeVisible();
   await expect(page.getByText('Synthetic fixture')).toBeHidden();
   await page.getByText('Source details').click();
@@ -41,7 +59,7 @@ test('mobile recipe sections scroll with the page and preserve reading position 
   const instructions = page.locator('.detail-instructions .detail-mobile-panel');
   expect(await ingredients.evaluate(el => getComputedStyle(el).overflow)).toBe('visible');
   await page.evaluate(() => window.scrollTo(0, 0));
-  await ingredients.hover({ position: { x: 8, y: 8 } });
+  await page.mouse.move(190, 420);
   await page.mouse.wheel(0, 420);
   await expect.poll(() => page.evaluate(() => window.scrollY)).toBeGreaterThan(0);
   await page.evaluate(() => {
@@ -53,7 +71,7 @@ test('mobile recipe sections scroll with the page and preserve reading position 
   await expect(instructions).toBeVisible();
   expect(await page.evaluate(() => window.scrollY)).toBe(readingPosition);
   expect(await instructions.evaluate(el => getComputedStyle(el).overflow)).toBe('visible');
-  await instructions.hover({ position: { x: 8, y: 8 } });
+  await page.mouse.move(190, 420);
   await page.mouse.wheel(0, 420);
   await expect.poll(() => page.evaluate(() => window.scrollY)).toBeGreaterThan(readingPosition);
   const instructionPosition = await page.evaluate(() => window.scrollY);
@@ -76,6 +94,19 @@ test('opens a direct recipe link on desktop and presents missing recipe recovery
   await expect(page.getByRole('button', { name: 'Back to cookbook' })).toBeVisible();
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   expect(errors).toEqual([]);
+});
+
+test('wide desktop recipe detail keeps simultaneous reading and management actions', async ({ page }) => {
+  await mockApi(page);
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto(`/?recipe=${record.id}`);
+  await expect(page.getByRole('heading', { name: 'Synthetic Test Supper' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Print recipe' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Edit recipe' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Duplicate' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Delete recipe' })).toBeVisible();
+  const columns = await page.locator('.recipe-detail-columns').evaluate(element => getComputedStyle(element).gridTemplateColumns);
+  expect(columns.split(' ')).toHaveLength(2);
 });
 
 test('reader shows selected-method equipment and persists the selection across reload', async ({ page }) => {

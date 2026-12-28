@@ -7,7 +7,7 @@ it('falls back from the actual Mise recipe route to Library when no history exis
   const view = await renderRouter(miseRoutes, { initialUrl: '/recipe/recipe-2' });
   await view.findByText('Skillet beans');
   expect(testRouter.canGoBack()).toBe(false);
-  fireEvent.press(view.getByRole('button', { name: '← Cookbook' }));
+  fireEvent.press(view.getByRole('button', { name: 'Back to cookbook' }));
   await view.findByText('Search your recipes');
   expect(view.getPathname()).toBe('/');
 });

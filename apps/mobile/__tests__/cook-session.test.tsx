@@ -79,6 +79,7 @@ it('opens session settings from the compact header without enabling screen wake 
 it('carries the selected detail serving target into a new session', async () => {
   const view = await renderRouter(miseRoutes, { initialUrl: `/recipe/${syntheticRecipe.id}` });
   await view.findByText('Skillet beans');
+  await fireEvent.press(view.getByRole('button', { name: /Options/ }));
   await fireEvent.changeText(view.getByLabelText('Servings'), '8');
   expect(view.getByLabelText('Servings').props.value).toBe('8');
   await fireEvent.press(view.getByRole('button', { name: 'Start or resume cooking' }));
@@ -93,6 +94,7 @@ it('keeps the saved serving target when starting cooking from recipe detail', as
   await AsyncStorage.setItem(methodKey(syntheticRecipe.id), JSON.stringify({ version: 1, selectedMethodId: 'stovetop', methodProgress: {} }));
   const view = await renderRouter(miseRoutes, { initialUrl: `/recipe/${syntheticRecipe.id}` });
   await view.findByText('Skillet beans');
+  await fireEvent.press(view.getByRole('button', { name: /Options/ }));
   await fireEvent.changeText(view.getByLabelText('Servings'), '8');
   await fireEvent.press(view.getByRole('button', { name: 'Start or resume cooking' }));
 
