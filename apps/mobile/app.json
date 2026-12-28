@@ -22,7 +22,7 @@
       },
       "predictiveBackGestureEnabled": true
     },
-    "plugins": ["expo-router", "expo-notifications", "expo-sharing", ["expo-navigation-bar", { "enforceContrast": false }], "./plugins/withNetworkSecurityConfig", "./plugins/withOfflineCookbookBackup", "./plugins/withAndroidReleaseSigning"],
+    "plugins": ["expo-router", "expo-notifications", "expo-sharing", ["expo-splash-screen", { "android": { "image": "./assets/mise-splash.png", "imageWidth": 250, "backgroundColor": "#647b60", "dark": { "backgroundColor": "#181d19", "image": "./assets/mise-splash.png" } } }], ["expo-navigation-bar", { "enforceContrast": false }], "./plugins/withNetworkSecurityConfig", "./plugins/withOfflineCookbookBackup", "./plugins/withAndroidReleaseSigning"],
     "web": {
       "favicon": "./assets/favicon.png"
     }
