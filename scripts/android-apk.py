@@ -8,6 +8,25 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 APK = ROOT / "apps/mobile/android/app/build/outputs/apk/release/app-release.apk"
 SCRIPTS = ROOT / "apps/mobile/scripts"
+ADB_STATES = {"device", "offline", "unauthorized", "bootloader", "recovery", "sideload", "rescue", "no"}
+
+
+def parse_adb_devices(output):
+    devices = []
+    for line in output.splitlines()[1:]:
+        fields = line.split()
+        state_index = next(
+            (index for index, field in enumerate(fields[1:], 1) if field in ADB_STATES),
+            None,
+        )
+        if state_index is None:
+            continue
+        serial = " ".join(fields[:state_index])
+        state = fields[state_index]
+        if state == "no" and fields[state_index + 1 : state_index + 2] == ["permissions"]:
+            state = "no permissions"
+        devices.append((serial, state))
+    return devices
 
 
 def main():
@@ -16,14 +35,11 @@ def main():
     action, target = sys.argv[1:]
     result = subprocess.run(["adb", "devices", "-l"], check=True, text=True, capture_output=True)
     ready = []
-    for line in result.stdout.splitlines()[1:]:
-        parts = line.split()
-        if len(parts) < 2:
-            continue
-        if parts[1] == "device":
-            ready.append(parts[0])
+    for serial, state in parse_adb_devices(result.stdout):
+        if state == "device":
+            ready.append(serial)
         else:
-            print(f"Skipping {parts[0]}: {parts[1]}", file=sys.stderr)
+            print(f"Skipping {serial}: {state}", file=sys.stderr)
     if not ready:
         raise ValueError("No authorized ready ADB devices found.")
     if target == "all":

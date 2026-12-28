@@ -13,7 +13,7 @@ The signed release workflow is:
    apps/mobile/scripts/android-signing-init.sh /path/to/the/existing/mise/android/app/debug.keystore
    ```
 
-3. Build and verify a release APK. The script runs a clean Expo Android prebuild so the application endpoint and generated network policy use the current `.env` value, loads the signing password directly from Keychain, signs the APK, and checks its certificate:
+3. Build and verify a release APK. The script runs clean Expo Android prebuild when generation inputs change or its fingerprint is missing. Unchanged inputs preserve native outputs for incremental builds. It loads the signing password directly from Keychain, builds the configured local ABI set, signs the APK, and checks its certificate:
 
    ```sh
    just apk

@@ -1,0 +1,46 @@
+# Local signed APK build performance
+
+The daily signed build remains `just apk`; `just apk-deploy [SERIAL|all]` builds once and installs the fresh verified release APK. `just apk-install [SERIAL|all]` verifies and installs the existing APK without building. The Android release is self-contained and does not use Metro at runtime. Development commands remain separate (`just mobile` and `just mobile-android`).
+
+## Cache and worktree behavior
+
+- Pinned Node, pnpm and project dependencies still come from `mise` and `pnpm-lock.yaml`. `just bootstrap` installs dependencies into each worktree's own `node_modules`, using pnpm's machine-level content-addressed store at the pnpm-reported store path (typically `~/Library/pnpm/store`). Dependencies and mutable build outputs are not shared between worktrees.
+- Gradle reuses machine-level dependency and local task caches under `~/.gradle/caches`, including `~/.gradle/caches/build-cache-1`. The release command enables Gradle's local build cache and uses the Gradle daemon. Cache entries are keyed by task inputs; project output directories remain inside each worktree. Gradle wrapper distributions and JDKs are also reused from the Gradle user home.
+- Each worktree keeps an ignored `.mise-prebuild-fingerprint` in its generated `apps/mobile/android` directory. The digest covers the mobile origin, Expo app/package config, workspace and mobile lock inputs, local Expo plugin sources, and the contents of mobile assets including launcher icons. Expo prebuild runs with clean native regeneration when the digest changes or is absent, removing the old marker before starting and recording the new digest only after success. Failed regeneration therefore forces another clean attempt. The marker contains no origin or credentials. This avoids regenerating the native project on ordinary builds while still applying `.env` and plugin changes before assembly.
+- Routine APKs target `arm64-v8a`, matching the Poco X7. Override the ABI list for another builder, for example `MISE_ANDROID_ABIS=arm64-v8a,x86_64 just apk`. Supported entries are `armeabi-v7a`, `arm64-v8a`, `x86`, and `x86_64`; lists use commas without spaces. Every selected ABI increases native build time and APK size.
+
+## Build prerequisites and recovery
+
+Use the pinned toolchain (`mise install`), run `just bootstrap` in a new worktree, configure `apps/mobile/.env`, install the Android SDK, and retain the existing signing keystore and macOS Keychain item. The release build reads signing credentials directly from Keychain and verifies package, version, APK signature and pinned certificate.
+
+If Expo config or the API origin seems stale, remove only `apps/mobile/android/.mise-prebuild-fingerprint` and rerun `just apk`; prebuild will reapply the current configuration by regenerating the Android project. If native build outputs are suspect, `cd apps/mobile/android && ./gradlew clean` clears this worktree's project outputs while keeping the machine-level Gradle dependency and build caches. For a full machine-cache reset, use Gradle's `--stop` and remove only the specific cache that needs repair; deleting `~/.gradle/caches` or the pnpm store discards useful downloads and should not be a routine troubleshooting step. Never copy `node_modules` or build outputs between worktrees.
+
+## Measurements on Dax
+
+Environment: Dax, macOS 27.3, arm64; Node 22.24.0; pnpm 12.30.1; Expo 58.1.5; Gradle 9.4.1; Android SDK/NDK installed; signing credentials available through the existing Keychain setup. The Poco X7 was attached over ADB during the baseline and identified as model `24095PCADG`. Global Gradle caches were approximately 11 GB and the pnpm store 2.6 GB before this work; the local Gradle task cache is currently about 408 MB. Dependencies were installed from the warm pnpm store; no cold-cache data was collected.
+
+| Scenario | Before | After | Method and notes |
+| --- | ---: | ---: | --- |
+| Fresh worktree, warm machine caches | 619.55 s | 103.10 s (`just apk`); 8.10 s `just bootstrap` | Same host, pinned inputs and warm global caches. The baseline built all four ABIs; the new worktree restored 284 tasks from cache and compiled arm64 native outputs. |
+| Repeat, no source/config changes | 19.59 s Gradle assembly | 5.54 s complete `just apk` | Baseline ran `./gradlew --no-daemon --profile :app:assembleRelease` after its first build; 767/824 tasks were up to date. After change, the fingerprint skipped Expo prebuild and Gradle reported 767/788 tasks up to date; timing includes signature verification. |
+| JS/TS-only source change | 31.97 s Gradle assembly | 19.77 s complete `just apk` | Added and then reverted a temporary source comment in `apps/mobile/src/app/_layout.tsx`; native tasks stayed up to date. The after run bundled JS/assets and verified the signed APK. |
+
+The baseline fresh build took 10m19s. Its Gradle output showed Kotlin/Gradle plugin setup, release JS bundling, and CMake compilation for `armeabi-v7a`, `arm64-v8a`, `x86`, and `x86_64`; R8 minification was also a visible final phase. The final configuration cut fresh-worktree time by about 83%. The remaining 103 seconds are primarily arm64 native compilation and packaging; ABI-specific CMake outputs are worktree-local and are not shared as mutable outputs. That fresh-worktree comparison was completed immediately before `main` advanced to MISE-84. After rebasing onto MISE-84, the final source built and signed in 12.85 s with `just apk` (25 tasks executed, 763 up to date); the JS bundle step took 3.875 s. This confirms the rebased app source still takes the incremental path, but is not a second fresh-worktree measurement.
+
+Bootstrap reused 821 pnpm packages and downloaded none; pnpm reported 1.6 s for installation. The local Gradle task cache was 414 MB after the fresh-worktree measurement; total Gradle caches remained about 11 GB and the pnpm store 2.6 GB. The release APK was verified as package `com.naqadata.mise`, version `1.0.1` (`versionCode` 2), signed by the pinned existing certificate. APK inspection found the embedded `assets/index.android.bundle` and no `debuggable=true` manifest flag. An API-origin change to HTTPS regenerated the native policy with clean regeneration; restoring the configured origin regenerated and verified the original policy.
+
+## Poco X7 release acceptance
+
+The final rebased owner-signed release was installed with `just apk-deploy` and the explicit Poco X7 wireless ADB serial. Android reported a successful in-place install; the existing package was already version `1.0.1` / code 2 and was not uninstalled or cleared. With Metro stopped, the app was force-stopped and cold-launched. Android resumed `com.naqadata.mise/.MainActivity`; the development-server picker was absent. With the LAN available, the cookbook content loaded, a recipe detail opened, and refresh completed. Metro was restarted afterward on its prior MISE-84 worktree and port 8081.
+
+With Wi-Fi disabled, the release cold-launched into its saved `Offline cookbook` state and the UI showed five saved recipes. Its refresh attempt reported that it could not reach the cookbook service and that the offline copy was not refreshed, as expected with Wi-Fi disabled. The development-server picker was absent. Wi-Fi was restored and the UI hierarchy was retrieved after wireless ADB reconnected. Wireless ADB disconnected again before a cached recipe detail could be confirmed; offline cookbook availability is confirmed, but offline detail access remains unvalidated.
+
+The Poco exposed two wireless ADB entries, including a duplicate serial containing spaces. `scripts/android-apk.py` originally split that serial into separate fields and rejected it when passed to `just apk-install`. The parser now identifies the ADB state token and preserves the full serial. `just apk-install` subsequently verified and installed the existing signed artifact on the active duplicate serial without building.
+
+Automated validation: `just test` passed (70 contract tests and 252 Python tests); `just lint` passed; `just mobile-test` passed (26 suites, 66 tests); `just mobile-typecheck` passed; the final rebased APK build, signature check, package/version check, duplicate-serial install, and debug/bundle artifact checks passed.
+
+## Remaining cost and limits
+
+Every real release build still creates the production JS bundle, packages assets, signs the APK and verifies it. A changed Expo config or `.env` origin runs clean prebuild once for that worktree; a fresh worktree has no local native outputs, so its first build is longer than the recorded same-worktree JS-only and no-change runs. Gradle emits a Gradle 10 deprecation warning from existing dependencies/plugins. Cold-cache cost was not measured. No remote cache, shared mutable output directory or cross-worktree `node_modules` was introduced.
+
+After the cache correctness update, a clean regeneration produced a verified signed release with an embedded JS bundle and no debuggable manifest flag. A subsequent unchanged `just apk` took 5.07 s on Dax. The earlier fresh-worktree measurement predates the change to clean regeneration. Focused regression checks cover unchanged inputs, asset content changes, configuration changes, and retry after prebuild failure.
