@@ -22,6 +22,10 @@ fi
 
 if [[ -z "${ANDROID_HOME:-}" ]]; then echo "ANDROID_HOME must point to the Android SDK." >&2; exit 1; fi
 APK="$MOBILE_DIR/android/app/build/outputs/apk/release/app-release.apk"
+if [[ ! -f "$APK" ]]; then
+  echo "Release APK is missing; run just apk to build it." >&2
+  exit 1
+fi
 BUILD_TOOLS="$(find "$ANDROID_HOME/build-tools" -mindepth 2 -maxdepth 2 -type f -name apksigner -print | sort | tail -1)"
 if [[ ! -x "$BUILD_TOOLS" ]]; then
   echo "Could not find apksigner under $ANDROID_HOME/build-tools." >&2
@@ -34,11 +38,17 @@ if [[ ! -x "$AAPT" ]]; then
   exit 1
 fi
 
-PACKAGE_METADATA="$("$AAPT" dump badging "$APK" | awk '/^package: /{print; exit}')"
+BADGING="$("$AAPT" dump badging "$APK")"
+PACKAGE_METADATA="$(printf '%s\n' "$BADGING" | awk '/^package: /{print; exit}')"
 if [[ "$PACKAGE_METADATA" != *"name='$EXPECTED_PACKAGE'"* || "$PACKAGE_METADATA" != *"versionCode='$EXPECTED_VERSION_CODE'"* || "$PACKAGE_METADATA" != *"versionName='$EXPECTED_VERSION'"* ]]; then
   echo "Release APK package identity/version does not match apps/mobile/app.json ($EXPECTED_PACKAGE $EXPECTED_VERSION, code $EXPECTED_VERSION_CODE)." >&2
   exit 1
 fi
+if grep -q '^application-debuggable' <<< "$BADGING"; then
+  echo "Release APK is debuggable; refusing to install a development build." >&2
+  exit 1
+fi
+python3 "$MOBILE_DIR/scripts/android-release-verify-assets.py" "$APK"
 
 CERTIFICATE_SHA256="$("$BUILD_TOOLS" verify --print-certs "$APK" | awk '/certificate SHA-256 digest:/{print tolower($NF); exit}')"
 EXPECTED_SHA256="$(tr -d '[:space:]' < "$MOBILE_DIR/release-certificate.sha256")"
@@ -50,4 +60,5 @@ fi
 echo "Signed release APK verified: $APK"
 echo "$PACKAGE_METADATA"
 echo "Certificate SHA-256 matches the existing Mise installation."
+echo "APK is non-debuggable and contains the embedded Expo bundle and app config."
 
