@@ -50,6 +50,33 @@ export function RecipeDetail({ id, onBack, onEdit, onDuplicate, favorite, favori
   const [actionError, setActionError] = useState('');
   const [deleting, setDeleting] = useState(false);
   const dialog = useRef<HTMLDialogElement>(null);
+  const overflow = useRef<HTMLDetailsElement>(null);
+  useEffect(() => {
+    const close = (restoreFocus = false) => {
+      const menu = overflow.current;
+      if (!menu?.open) return;
+      menu.open = false;
+      if (restoreFocus) menu.querySelector<HTMLElement>('summary')?.focus();
+    };
+    const onPointer = (event: PointerEvent) => {
+      if (!overflow.current?.contains(event.target as Node)) close();
+    };
+    const onKey = (event: KeyboardEvent) => {
+      const menu = overflow.current;
+      if (!menu?.open) return;
+      if (event.key === 'Escape') { event.preventDefault(); close(true); }
+      if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+        event.preventDefault();
+        const items = Array.from(menu.querySelectorAll<HTMLElement>('.detail-overflow-menu button, .detail-overflow-menu a'));
+        const index = items.indexOf(document.activeElement as HTMLElement);
+        const next = event.key === 'ArrowDown' ? (index + 1) % items.length : (index <= 0 ? items.length - 1 : index - 1);
+        items[next]?.focus();
+      }
+    };
+    document.addEventListener('pointerdown', onPointer);
+    document.addEventListener('keydown', onKey);
+    return () => { document.removeEventListener('pointerdown', onPointer); document.removeEventListener('keydown', onKey); };
+  }, []);
   const [tab, setTab] = useState<'ingredients' | 'instructions'>('ingredients');
   const [optionsExpanded, setOptionsExpanded] = useState(false);
   const [displayMode, setDisplayMode] = useState<DisplayMode>(readDisplayMode);
@@ -228,7 +255,7 @@ export function RecipeDetail({ id, onBack, onEdit, onDuplicate, favorite, favori
           <button className="detail-play-action" aria-label="Start or resume cooking" disabled={!currentSession} onClick={() => setIsCooking(true)}>▶</button>
           <button className="detail-icon-action" aria-label={favorite ? 'Remove favorite' : 'Add favorite'} aria-pressed={favorite} onClick={onToggleFavorite}>{favorite ? '★' : '☆'}</button>
           <button className="detail-icon-action" aria-label="Edit recipe" onClick={onEdit}>✎</button>
-        <details className="detail-overflow"><summary aria-label="More recipe actions">⋮</summary><div className="detail-overflow-menu"><button onClick={() => window.print()}>Print recipe</button><button onClick={onDuplicate}>Duplicate</button><a href={`/api/recipes/${encodeURIComponent(id)}/export`}>Export JSON</a><button onClick={() => { setActionError(''); dialog.current?.showModal(); }}>Delete recipe</button></div></details>
+        <details ref={overflow} className="detail-overflow" onClick={event => { if ((event.target as HTMLElement).closest('.detail-overflow-menu button, .detail-overflow-menu a')) event.currentTarget.open = false; }}><summary aria-label="More recipe actions">⋮</summary><div className="detail-overflow-menu"><button onClick={() => window.print()}>Print recipe</button><button onClick={onDuplicate}>Duplicate</button><a href={`/api/recipes/${encodeURIComponent(id)}/export`}>Export JSON</a><button className="destructive" onClick={() => { setActionError(''); dialog.current?.showModal(); }}>Delete recipe</button></div></details>
         </div>
       </nav>
       <header className="recipe-detail-header"><div><p className="eyebrow">{recipe.category || 'RECIPE'}{recipe.cuisine ? ` · ${recipe.cuisine}` : ''}</p><h1>{recipe.title}</h1>{recipe.description && <p className="recipe-description">{recipe.description}</p>}
