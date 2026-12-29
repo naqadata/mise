@@ -194,3 +194,57 @@ test('print view includes grouped ingredients and instructions regardless of sel
   }
   expect(errors).toEqual([]);
 });
+
+test('overflow overlays content, dismisses, and preserves the delete confirmation', async ({ page }, testInfo) => {
+  const errors = await mockApi(page);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto('/');
+  await page.getByRole('button', { name: /Synthetic Test Supper/ }).click();
+  const more = page.locator('summary[aria-label="More recipe actions"]');
+  const menu = page.locator('.detail-overflow-menu');
+  const tabs = page.locator('.detail-mobile-tabs');
+  const before = await tabs.boundingBox();
+  await more.click();
+  const trigger = await more.boundingBox();
+  const popup = await menu.boundingBox();
+  expect(trigger && popup && before).toBeTruthy();
+  expect(Math.abs((popup!.x + popup!.width) - (trigger!.x + trigger!.width))).toBeLessThan(2);
+  expect(popup!.y).toBeGreaterThanOrEqual(trigger!.y + trigger!.height);
+  expect(await tabs.boundingBox()).toEqual(before);
+  await page.screenshot({ path: testInfo.outputPath('overflow-light.png') });
+  await page.keyboard.press('ArrowDown');
+  await expect(menu.getByRole('button', { name: 'Print recipe' })).toBeFocused();
+  await page.keyboard.press('Escape');
+  await expect(menu).toBeHidden();
+  await expect(more).toBeFocused();
+  await more.click();
+  await page.mouse.click(5, 300);
+  await expect(menu).toBeHidden();
+  await more.click();
+  await menu.getByRole('button', { name: 'Delete recipe' }).click();
+  await expect(menu).toBeHidden();
+  await expect(page.getByRole('dialog')).toContainText('Delete Synthetic Test Supper?');
+  await page.getByRole('button', { name: 'Cancel' }).click();
+  expect(errors).toEqual([]);
+});
+
+for (const width of [320, 700]) for (const theme of ['light', 'dark'] as const) {
+  test(`overflow remains anchored at ${width}px in ${theme}`, async ({ page }, testInfo) => {
+    const errors = await mockApi(page);
+    await page.setViewportSize({ width, height: 740 });
+    await page.goto('/');
+    await page.getByRole('combobox', { name: 'Theme' }).selectOption(theme);
+    await page.getByRole('button', { name: /Synthetic Test Supper/ }).click();
+    const more = page.locator('summary[aria-label="More recipe actions"]');
+    await expect(more).toBeVisible();
+    await more.click();
+    const trigger = (await more.boundingBox())!;
+    const popup = (await page.locator('.detail-overflow-menu').boundingBox())!;
+    expect(popup.x).toBeGreaterThanOrEqual(0);
+    expect(popup.x + popup.width).toBeLessThanOrEqual(width);
+    expect(Math.abs(popup.x + popup.width - trigger.x - trigger.width)).toBeLessThan(2);
+    await page.screenshot({ path: testInfo.outputPath(`overflow-${width}-${theme}.png`) });
+    await more.click();
+    expect(errors).toEqual([]);
+  });
+}

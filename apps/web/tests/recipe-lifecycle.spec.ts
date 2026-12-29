@@ -60,11 +60,13 @@ test('delete uses the viewed revision, preserves the page on conflict, and allow
   await expect(page.getByRole('dialog')).toContainText(fixture.recipe.title);
   await page.getByRole('button', { name: 'Cancel', exact: true }).click();
   expect(deletes).toBe(0);
+  await page.locator('summary[aria-label="More recipe actions"]').click();
   await page.getByRole('button', { name: 'Delete recipe' }).click();
   await page.getByRole('button', { name: 'Delete permanently' }).click();
   await expect(page.getByRole('alert')).toContainText('changed since');
   await page.screenshot({ path: testInfo.outputPath('delete-conflict-mobile.png') });
   await page.getByRole('button', { name: 'Cancel', exact: true }).click();
+  await page.locator('summary[aria-label="More recipe actions"]').click();
   await page.getByRole('button', { name: 'Delete recipe' }).click();
   await page.getByRole('button', { name: 'Delete permanently' }).click();
   await expect(page.getByRole('heading', { name: 'Cookbook', level: 1 })).toBeVisible();

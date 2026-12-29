@@ -6,6 +6,7 @@ import { miseRoutes, onlineMiseRoutes } from '../testUtils/navigationHarness';
 import { syntheticRecipe, syntheticSearchResult } from '../testUtils/cookbookFixtures';
 
 jest.mock('@react-native-async-storage/async-storage', () => require('@react-native-async-storage/async-storage/jest/async-storage-mock'));
+jest.mock('../src/components/measureAnchor', () => ({ measureAnchor: (_node: unknown, callback: (x: number, y: number, width: number, height: number) => void) => callback(300, 50, 44, 44) }));
 jest.mock('../src/cookbook/cookbookApi', () => require('../testUtils/cookbookApiMock'));
 
 beforeEach(async () => {
@@ -99,7 +100,23 @@ it('reloads the current revision after a 409 and uses it for the retried delete'
   await fireEvent.press(await view.findByRole('button', { name: 'Reload recipe' }));
   await waitFor(() => expect(getRecipe).toHaveBeenCalledTimes(2));
   await waitFor(() => expect(view.getByRole('button', { name: 'More recipe actions' })).toBeEnabled());
+  await fireEvent.press(view.getByRole('button', { name: 'More recipe actions' }));
   await fireEvent.press(await view.findByRole('menuitem', { name: 'Delete recipe' }));
   await fireEvent.press(view.getByRole('button', { name: 'Delete permanently' }));
   await waitFor(() => expect(deleteRecipe).toHaveBeenNthCalledWith(2, syntheticRecipe.id, current.revision));
+});
+
+
+it('dismisses the anchored menu without deleting and closes it before confirmation', async () => {
+  const view = await renderRouter(onlineMiseRoutes, { initialUrl: `/recipe/${syntheticRecipe.id}` });
+  const more = await view.findByRole('button', { name: 'More recipe actions' });
+  await fireEvent.press(more);
+  expect(view.getByRole('menuitem', { name: 'Delete recipe' })).toBeTruthy();
+  await fireEvent.press(view.getByRole('button', { name: 'Dismiss recipe actions' }));
+  expect(view.queryByRole('menuitem', { name: 'Delete recipe' })).toBeNull();
+  expect(deleteRecipe).not.toHaveBeenCalled();
+  await fireEvent.press(more);
+  await fireEvent.press(view.getByRole('menuitem', { name: 'Delete recipe' }));
+  expect(view.queryByRole('menuitem', { name: 'Delete recipe' })).toBeNull();
+  await view.findByText(`Delete ${syntheticRecipe.payload.recipe.title}?`);
 });

@@ -5,8 +5,10 @@ import { router, useLocalSearchParams } from 'expo-router';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { File, Paths } from 'expo-file-system';
 import * as Sharing from 'expo-sharing';
-import { Image, Pressable, StyleSheet, Text, TextInput, View, type ScrollViewInstance } from 'react-native';
+import { BackHandler, Image, Modal, Pressable, StyleSheet, Text, TextInput, View, useWindowDimensions, type ScrollViewInstance } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { AppState, Page } from '../../components/AppState';
+import { measureAnchor } from '../../components/measureAnchor';
 import { useCookbookCache } from '../../cookbook/CookbookCacheProvider';
 import { useFavorites } from '../../cookbook/FavoritesProvider';
 import { deleteRecipe, getRecipe, type Recipe, type RecipeInstructionGroup, type RecipeRecord, type RecipeStep } from '../../cookbook/cookbookApi';
@@ -100,7 +102,26 @@ export default function RecipeDetailScreen() {
   const [activeSection, setActiveSection] = useState<'ingredients' | 'instructions'>('ingredients');
   const [optionsExpanded, setOptionsExpanded] = useState(false);
   const [moreExpanded, setMoreExpanded] = useState(false);
+  const moreTrigger = useRef<React.ElementRef<typeof View>>(null);
+  const [moreAnchor, setMoreAnchor] = useState({ x: 0, y: 0, width: 0, height: 0 });
+  const windowSize = useWindowDimensions();
+  const insets = useSafeAreaInsets();
+  const openMore = () => {
+    if (moreExpanded) { setMoreExpanded(false); return; }
+    measureAnchor(moreTrigger.current, (x, y, width, height) => {
+      setMoreAnchor({ x, y, width, height });
+      setMoreExpanded(true);
+    });
+  };
   const [deleteConfirm, setDeleteConfirm] = useState(false);
+  useEffect(() => {
+    if (!deleteConfirm) return;
+    const subscription = BackHandler.addEventListener('hardwareBackPress', () => {
+      if (!deleting) { setDeleteConfirm(false); setDeleteError(''); }
+      return true;
+    });
+    return () => subscription.remove();
+  }, [deleteConfirm, deleting]);
   const scrollViewRef = useRef<ScrollViewInstance>(null);
   const sectionTabHeight = useRef(48);
   const sectionOffsets = useRef({ ingredients: 0, instructions: 0 });
@@ -266,7 +287,7 @@ export default function RecipeDetailScreen() {
           <Pressable accessibilityRole="button" accessibilityLabel="Start or resume cooking" accessibilityState={{ disabled: deleting }} disabled={deleting} onPress={() => router.push({ pathname: '/session/[id]', params: { id, targetServings } })} style={[styles.playAction, { backgroundColor: colors.action }]}><Text style={[styles.playIcon, { color: colors.onAction }]}>▶</Text></Pressable>
           <Pressable accessibilityRole="button" accessibilityLabel={favorites.isFavorite(id) ? 'Remove favorite' : 'Add favorite'} accessibilityState={{ selected: favorites.isFavorite(id), disabled: !favorites.canWrite }} disabled={!favorites.canWrite} onPress={() => favorites.toggleFavorite(id)} style={[styles.toolbarAction, { opacity: favorites.canWrite ? 1 : 0.55 }]}><Text style={[styles.toolbarIcon, { color: favorites.isFavorite(id) ? colors.sage : colors.action }]}>{favorites.isFavorite(id) ? '★' : '☆'}</Text></Pressable>
           <Pressable accessibilityRole="button" accessibilityLabel="Share recipe" accessibilityState={{ disabled: sharing }} disabled={sharing} onPress={() => { void shareRecipe(); }} style={[styles.toolbarAction, { opacity: sharing ? 0.6 : 1 }]}><Text style={[styles.toolbarIcon, { color: colors.action }]}>↗</Text></Pressable>
-          <Pressable accessibilityRole="button" accessibilityLabel="More recipe actions" accessibilityState={{ expanded: moreExpanded }} onPress={() => setMoreExpanded((expanded) => !expanded)} style={[styles.toolbarAction, { borderColor: colors.divider, borderWidth: 1 }]}><Text style={[styles.toolbarIcon, { color: colors.action }]}>⋮</Text></Pressable>
+          <Pressable ref={moreTrigger} accessibilityRole="button" accessibilityLabel="More recipe actions" accessibilityState={{ expanded: moreExpanded }} onPress={openMore} style={[styles.toolbarAction, { borderColor: colors.divider, borderWidth: 1 }]}><Text style={[styles.toolbarIcon, { color: colors.action }]}>⋮</Text></Pressable>
         </View>
       </View>}
       scrollViewRef={scrollViewRef}
@@ -301,10 +322,15 @@ export default function RecipeDetailScreen() {
       onScrollEndDrag={() => { programmaticSection.current = null; }}
       onMomentumScrollEnd={() => { programmaticSection.current = null; }}
     >
-      {moreExpanded && <View accessibilityRole="menu" accessibilityLabel="More recipe actions" style={[styles.nativeOverflow, { borderColor: colors.divider, backgroundColor: colors.surface }]}>
-        <Pressable accessibilityRole="menuitem" accessibilityLabel="Delete recipe" accessibilityState={{ disabled: cookbookCache.connection !== 'online' || deleting }} disabled={cookbookCache.connection !== 'online' || deleting} onPress={() => setDeleteConfirm(true)} style={styles.overflowAction}><Text style={{ color: colors.error, fontWeight: '600' }}>{deleting ? 'Deleting…' : 'Delete recipe'}</Text></Pressable>
-        {cookbookCache.connection !== 'online' && <Text style={[styles.notice, { color: colors.muted }]}>Connect to your cookbook to delete this recipe.</Text>}
-      </View>}
+      <Modal transparent visible={moreExpanded} statusBarTranslucent animationType="none" onRequestClose={() => setMoreExpanded(false)}>
+        <View style={styles.menuOverlay}>
+          <Pressable accessibilityRole="button" accessibilityLabel="Dismiss recipe actions" onPress={() => setMoreExpanded(false)} style={StyleSheet.absoluteFill} />
+          <View accessibilityRole="menu" accessibilityLabel="More recipe actions" style={[styles.nativeOverflow, { borderColor: colors.divider, backgroundColor: colors.surface, left: Math.max(insets.left + 8, Math.min(moreAnchor.x + moreAnchor.width - 200, windowSize.width - insets.right - 208)), top: Math.max(insets.top + 8, Math.min(moreAnchor.y + moreAnchor.height + 6, windowSize.height - insets.bottom - (cookbookCache.connection !== 'online' ? 130 : 70))) }]}>
+            <Pressable accessibilityRole="menuitem" accessibilityLabel="Delete recipe" accessibilityState={{ disabled: cookbookCache.connection !== 'online' || deleting }} disabled={cookbookCache.connection !== 'online' || deleting} onPress={() => { setMoreExpanded(false); setDeleteConfirm(true); }} style={styles.overflowAction}><Text style={{ color: colors.error, fontWeight: '600' }}>{deleting ? 'Deleting…' : 'Delete recipe'}</Text></Pressable>
+            {cookbookCache.connection !== 'online' && <Text style={[styles.notice, { color: colors.muted }]}>Connect to your cookbook to delete this recipe.</Text>}
+          </View>
+        </View>
+      </Modal>
       {deleteConfirm && <View accessibilityRole="alert" style={[styles.nativeConfirm, { borderColor: colors.error, backgroundColor: colors.surface }]}>
         <Text accessibilityRole="header" style={[styles.groupTitle, { color: colors.ink }]}>Delete {recipe.title}?</Text>
         <Text style={[styles.body, { color: colors.ink }]}>This permanently deletes the recipe. This cannot be undone.</Text>
@@ -382,7 +408,8 @@ const styles = StyleSheet.create({
   toolbarIcon: { fontSize: 24, lineHeight: 28, textAlign: 'center', textAlignVertical: 'center', includeFontPadding: false, fontWeight: '600' },
   playAction: { minWidth: 44, minHeight: 44, alignItems: 'center', justifyContent: 'center', borderRadius: 10 },
   playIcon: { fontSize: 18, lineHeight: 24, textAlign: 'center', includeFontPadding: false },
-  nativeOverflow: { gap: 4, borderWidth: 1, borderRadius: 10, padding: 8 },
+  menuOverlay: { flex: 1 },
+  nativeOverflow: { position: 'absolute', width: 200, gap: 4, borderWidth: 1, borderRadius: 10, padding: 8, elevation: 8 },
   overflowAction: { minHeight: 44, justifyContent: 'center', paddingHorizontal: 8 },
   nativeConfirm: { gap: 10, borderWidth: 1, borderRadius: 10, padding: 12 },
   confirmActions: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'flex-end', gap: 8 },
