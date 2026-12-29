@@ -3,6 +3,7 @@ import { Directory, File, Paths } from 'expo-file-system';
 import type { Category, RecipeRecord, RecipeSearchCriteria, RecipeSearchResult } from './cookbookApi';
 
 const ACTIVE_GENERATION_KEY = 'mise.offlineCookbook.generation.v1';
+const DELETED_RECIPE_IDS_KEY = 'mise.offlineCookbook.deletedRecipeIds.v1';
 const CACHE_DIRECTORY_NAME = 'mise-cookbook-cache';
 const SNAPSHOT_FILE_NAME = 'snapshot.json';
 const MAX_PHOTO_BYTES = 20 * 1024 * 1024;
@@ -90,7 +91,36 @@ export async function readOfflineCookbook(): Promise<(OfflineCookbookSnapshot & 
   if (!/^snapshot-\d+-[a-z0-9]+$/.test(generation)) throw new Error('The saved cookbook cache pointer is invalid. Refresh to replace it.');
   const file = new File(generationDirectory(generation), SNAPSHOT_FILE_NAME);
   if (!file.exists) throw new Error('The saved cookbook cache is missing. Refresh to replace it.');
-  return parseSnapshot(file.textSync(), generation) as OfflineCookbookSnapshot & { generation: string };
+  const snapshot = parseSnapshot(file.textSync(), generation) as OfflineCookbookSnapshot & { generation: string };
+  const deletedIds = await readDeletedRecipeIds();
+  return deletedIds.size ? { ...snapshot, records: snapshot.records.filter((record) => !deletedIds.has(record.id)) } : snapshot;
+}
+
+async function readDeletedRecipeIds(): Promise<Set<string>> {
+  const raw = await AsyncStorage.getItem(DELETED_RECIPE_IDS_KEY);
+  if (!raw) return new Set();
+  const ids: unknown = JSON.parse(raw);
+  if (!Array.isArray(ids) || ids.some((id) => typeof id !== 'string')) throw new Error('The deleted recipe cache is invalid. Refresh the cookbook before using offline data.');
+  return new Set(ids as string[]);
+}
+
+export async function readDeletedOfflineRecipeIds(): Promise<Set<string>> {
+  return readDeletedRecipeIds();
+}
+
+/** Persist a deletion guard before the online DELETE so stale offline snapshots cannot resurrect it. */
+export async function suppressDeletedOfflineRecipe(id: string): Promise<void> {
+  const deletedIds = await readDeletedRecipeIds();
+  deletedIds.add(id);
+  await AsyncStorage.setItem(DELETED_RECIPE_IDS_KEY, JSON.stringify([...deletedIds]));
+}
+
+/** Remove a deletion guard only after a live GET has confirmed that the recipe still exists. */
+export async function clearDeletedOfflineRecipeSuppression(id: string): Promise<void> {
+  const deletedIds = await readDeletedRecipeIds();
+  if (!deletedIds.delete(id)) return;
+  if (deletedIds.size) await AsyncStorage.setItem(DELETED_RECIPE_IDS_KEY, JSON.stringify([...deletedIds]));
+  else await AsyncStorage.removeItem(DELETED_RECIPE_IDS_KEY);
 }
 
 function fileExtension(uri: string): string {
@@ -180,7 +210,7 @@ export async function publishOfflineCookbook(input: Omit<OfflineCookbookSnapshot
         }
       }
     }
-    const snapshot: OfflineCookbookSnapshot = {
+    let snapshot: OfflineCookbookSnapshot = {
       version: 1,
       refreshedAt: new Date().toISOString(),
       records: input.records,
@@ -193,6 +223,11 @@ export async function publishOfflineCookbook(input: Omit<OfflineCookbookSnapshot
     const file = new File(directory, SNAPSHOT_FILE_NAME);
     file.create();
     await file.write(JSON.stringify(snapshot));
+    const deletedIds = await readDeletedRecipeIds();
+    if (deletedIds.size) {
+      snapshot = { ...snapshot, records: snapshot.records.filter((record) => !deletedIds.has(record.id)) };
+      await file.write(JSON.stringify(snapshot));
+    }
     parseSnapshot(file.textSync(), generation);
     await AsyncStorage.setItem(ACTIVE_GENERATION_KEY, generation);
     return { ...snapshot, generation };
@@ -204,6 +239,7 @@ export async function publishOfflineCookbook(input: Omit<OfflineCookbookSnapshot
 
 export async function clearOfflineCookbook(): Promise<void> {
   await AsyncStorage.removeItem(ACTIVE_GENERATION_KEY);
+  await AsyncStorage.removeItem(DELETED_RECIPE_IDS_KEY);
   removeInactiveGenerations();
 }
 

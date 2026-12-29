@@ -1,6 +1,7 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { createContext, useContext, useEffect, useMemo, useRef, useState, type PropsWithChildren } from 'react';
-import { createFavoritesWriteQueue } from './favoritesPersistence';
+import { createFavoritesWriteQueue, removeDeletedFavorites } from './favoritesPersistence';
+import { readDeletedOfflineRecipeIds } from './offlineCookbook';
 
 const STORAGE_KEY = 'mise.favoriteIds';
 type FavoritesValue = {
@@ -40,13 +41,15 @@ export function FavoritesProvider({ children }: PropsWithChildren) {
 
   useEffect(() => {
     let active = true;
-    AsyncStorage.getItem(STORAGE_KEY).then((raw) => {
+    Promise.all([AsyncStorage.getItem(STORAGE_KEY), readDeletedOfflineRecipeIds()]).then(([raw, deletedIds]) => {
       if (!active) return;
-      const ids = parseFavoriteIds(raw);
+      const storedIds = parseFavoriteIds(raw);
+      const ids = removeDeletedFavorites(storedIds, deletedIds);
       favoriteIdsRef.current = ids;
       setFavoriteIds(ids);
       setHydrated(true);
       setLoadError(false);
+      if (ids.length !== storedIds.length) writeQueue.current?.save(ids);
     }).catch(() => {
       if (active) setLoadError(true);
     }).finally(() => {

@@ -1,6 +1,6 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { getRecipe, searchRecipes } from '../src/cookbook/cookbookApi';
-import { clearOfflineCookbook, offlinePhotoUri, publishOfflineCookbook, readOfflineCookbook, searchOfflineCookbook } from '../src/cookbook/offlineCookbook';
+import { clearOfflineCookbook, offlinePhotoUri, publishOfflineCookbook, readOfflineCookbook, searchOfflineCookbook, suppressDeletedOfflineRecipe } from '../src/cookbook/offlineCookbook';
 import { getRecipeWithOfflineFallback, refreshOfflineCookbook, searchRecipesWithOfflineFallback } from '../src/cookbook/offlineCookbookRepository';
 import { syntheticRecipe, syntheticSearchResult } from '../testUtils/cookbookFixtures';
 
@@ -123,6 +123,17 @@ it('does not fall back to a stale recipe when the server confirms it is missing'
   jest.mocked(getRecipe).mockRejectedValueOnce(Object.assign(new Error('This recipe was not found.'), { status: 404, code: 'http' }));
 
   await expect(getRecipeWithOfflineFallback(syntheticRecipe.id)).rejects.toThrow('This recipe was not found.');
+});
+
+it('keeps a deleted recipe out of stale offline snapshots and later refreshes', async () => {
+  await publishOfflineCookbook({ records: [syntheticRecipe], categories: syntheticSearchResult.categories, tags: syntheticSearchResult.tags, categoryIdentities: syntheticSearchResult.categoryIdentities });
+  await suppressDeletedOfflineRecipe(syntheticRecipe.id);
+  expect((await readOfflineCookbook())?.records).toEqual([]);
+
+  jest.mocked(searchRecipes).mockResolvedValueOnce({ ...syntheticSearchResult, items: [syntheticRecipe], total: 1, allTotal: 1 });
+  const refreshed = await refreshOfflineCookbook();
+  expect(refreshed.records).toEqual([]);
+  expect((await readOfflineCookbook())?.records).toEqual([]);
 });
 
 it('caches supported HTTPS photos and reuses media for unchanged recipe revisions', async () => {

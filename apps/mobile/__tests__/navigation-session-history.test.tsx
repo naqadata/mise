@@ -9,7 +9,7 @@ it('returns from the actual Mise session route to Sessions after normal navigati
   const view = await renderRouter(miseRoutes, { initialUrl: '/sessions' });
   await view.findByText('No cooking sessions yet');
   await testRouter.push('/recipe/11111111-1111-4111-8111-111111111111');
-  await view.findByText('Start or resume cooking');
+  await view.findByRole('button', { name: 'Start or resume cooking' });
   await fireEvent.press(view.getByRole('button', { name: 'Start or resume cooking' }));
   await view.findByText('1 / 2');
   await fireEvent.press(view.getByRole('button', { name: 'Back to sessions' }));

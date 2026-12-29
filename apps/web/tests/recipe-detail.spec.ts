@@ -36,7 +36,8 @@ test('mobile recipe sections scroll with the page and preserve reading position 
   await expect(page.getByRole('button', { name: 'Back to cookbook' })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Add favorite' })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Edit recipe' })).toBeVisible();
-  await expect(page.getByRole('button', { name: 'Start cooking' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Start or resume cooking' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Start cooking' })).toBeHidden();
   const options = page.locator('.detail-options');
   await expect(options.getByRole('button', { name: /Options/ })).toHaveAttribute('aria-expanded', 'false');
   await expect(options.getByLabel('Servings')).toBeHidden();
@@ -44,6 +45,20 @@ test('mobile recipe sections scroll with the page and preserve reading position 
   await expect(options.getByLabel('Measurements')).toBeVisible();
   if (await options.getByLabel('Cooking method').count()) await expect(options.getByLabel('Cooking method')).toBeVisible();
   await page.screenshot({ path: testInfo.outputPath('recipe-detail-mobile-header.png') });
+  await page.setViewportSize({ width: 320, height: 740 });
+  const toolbar = await page.getByRole('navigation', { name: 'Recipe actions' }).boundingBox();
+  const toolbarControls = await page.locator('.detail-mobile-toolbar > *').evaluateAll(elements => elements.map(element => {
+    const rect = element.getBoundingClientRect();
+    return { left: rect.left, right: rect.right, width: rect.width };
+  }));
+  expect(toolbar).not.toBeNull();
+  expect(toolbarControls).toHaveLength(2);
+  expect(toolbarControls.every(control => control.left >= 0 && control.right <= 320 && control.width >= 44)).toBe(true);
+  await page.screenshot({ path: testInfo.outputPath('recipe-detail-320px-header.png') });
+  await page.getByRole('button', { name: 'Start or resume cooking' }).click();
+  await expect(page.getByRole('button', { name: 'Exit cooking' })).toBeVisible();
+  await page.getByRole('button', { name: 'Exit cooking' }).click();
+  await expect(page.getByRole('navigation', { name: 'Recipe actions' })).toBeVisible();
   const tabWidths = await page.getByRole('tab').evaluateAll(tabs => tabs.map(tab => tab.getBoundingClientRect().width));
   expect(tabWidths).toHaveLength(2);
   expect(Math.abs(tabWidths[0] - tabWidths[1])).toBeLessThan(1);
@@ -79,7 +94,17 @@ test('mobile recipe sections scroll with the page and preserve reading position 
   expect(await page.evaluate(() => window.scrollY)).toBe(instructionPosition);
   await page.getByRole('tab', { name: 'Instructions' }).click({ force: true });
   expect(await page.evaluate(() => window.scrollY)).toBe(instructionPosition);
-  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  const horizontalLayout = await page.evaluate(() => ({
+    scrollWidth: document.documentElement.scrollWidth,
+    viewportWidth: innerWidth,
+    overflowing: [...document.querySelectorAll<HTMLElement>('*')].map(element => ({
+      element: element.tagName.toLowerCase(),
+      className: element.className.toString(),
+      right: Math.round(element.getBoundingClientRect().right),
+      width: Math.round(element.getBoundingClientRect().width),
+    })).filter(item => item.right > innerWidth + 1).slice(0, 8),
+  }));
+  expect(horizontalLayout.scrollWidth, JSON.stringify(horizontalLayout)).toBeLessThanOrEqual(horizontalLayout.viewportWidth);
   await page.screenshot({ path: testInfo.outputPath('recipe-detail-mobile.png') });
   await page.goBack();
   await expect(page.getByRole('heading', { name: 'Cookbook', level: 1 })).toBeVisible();
