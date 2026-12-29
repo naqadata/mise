@@ -47,7 +47,9 @@ async function openCookMode(page: import('@playwright/test').Page, sourceRecord 
   });
   await page.goto(`/?recipe=${recipeId}`);
   await expect(page.getByRole('heading', { name: recipe.title })).toBeVisible();
-  await page.getByRole('button', { name: 'Start cooking' }).click();
+  const mobilePlay = page.getByRole('button', { name: 'Start or resume cooking' });
+  if (await mobilePlay.isVisible()) await mobilePlay.click();
+  else await page.getByRole('button', { name: 'Start cooking', exact: true }).click();
   await expect(page.getByRole('region', { name: 'Cooking mode' })).toBeVisible();
   return errors;
 }
@@ -315,7 +317,7 @@ test('mobile cook mode anchors one five-control toolbar and moves session action
   await page.evaluate(() => window.scrollTo(0, 0));
   await page.screenshot({ path: testInfo.outputPath('cook-mode-mobile-toolbar-dark.png'), fullPage: true });
   await mode.getByRole('button', { name: 'Exit cooking' }).click();
-  await expect(page.getByRole('button', { name: 'Start cooking' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Start or resume cooking' })).toBeVisible();
 });
 
 test('v3 method projection hides other additions and preserves method progress across confirmed switches', async ({ page }) => {

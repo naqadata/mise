@@ -48,10 +48,10 @@ it('refreshes the recipe, writes a named JSON attachment, and opens the native f
     payload: { ...syntheticRecipe.payload, recipe: { ...syntheticRecipe.payload.recipe, title: 'Current Skillet Beans' } },
   });
 
-  await fireEvent.press(view.getByRole('button', { name: 'Edit with ChatGPT' }));
+  await fireEvent.press(view.getByRole('button', { name: 'Share recipe' }));
 
   await waitFor(() => expect(Sharing.shareAsync).toHaveBeenCalledTimes(1));
-  await waitFor(() => expect(view.getByRole('button', { name: 'Edit with ChatGPT' })).toBeEnabled());
+  await waitFor(() => expect(view.getByRole('button', { name: 'Share recipe' })).toBeEnabled());
   expect(jest.mocked(getRecipe)).toHaveBeenCalledTimes(2);
   expect(jest.mocked(Sharing.shareAsync)).toHaveBeenCalledWith('file:///private/cache/current-skillet-beans.json', {
     mimeType: 'application/json',
@@ -70,12 +70,12 @@ it('does not create or share an attachment when the current recipe cannot be fet
   await view.findByText('On the stove');
   jest.mocked(getRecipe).mockRejectedValueOnce(new Error('Could not reach the cookbook service.'));
 
-  await fireEvent.press(view.getByRole('button', { name: 'Edit with ChatGPT' }));
+  await fireEvent.press(view.getByRole('button', { name: 'Share recipe' }));
 
   await view.findByText('Could not reach the cookbook service.');
   expect(Sharing.shareAsync).not.toHaveBeenCalled();
   expect((File as unknown as jest.Mock).mock.results).toHaveLength(0);
-  await waitFor(() => expect(view.getByRole('button', { name: 'Edit with ChatGPT' })).toBeEnabled());
+  await waitFor(() => expect(view.getByRole('button', { name: 'Share recipe' })).toBeEnabled());
 });
 
 it('keeps dismissal mutation-free and removes the temporary file after returning', async () => {
@@ -84,9 +84,9 @@ it('keeps dismissal mutation-free and removes the temporary file after returning
   const key = `mise.cookMethods.v1.${encodeURIComponent(syntheticRecipe.id)}`;
   const before = await AsyncStorage.getItem(key);
 
-  await fireEvent.press(view.getByRole('button', { name: 'Edit with ChatGPT' }));
+  await fireEvent.press(view.getByRole('button', { name: 'Share recipe' }));
   await waitFor(() => expect(Sharing.shareAsync).toHaveBeenCalledTimes(1));
-  await waitFor(() => expect(view.getByRole('button', { name: 'Edit with ChatGPT' })).toBeEnabled());
+  await waitFor(() => expect(view.getByRole('button', { name: 'Share recipe' })).toBeEnabled());
 
   expect(await AsyncStorage.getItem(key)).toBe(before);
   const file = (File as unknown as jest.Mock).mock.results[0].value;
@@ -98,7 +98,7 @@ it('shows a retryable error when sharing is unavailable', async () => {
   const view = await renderRouter(miseRoutes, { initialUrl: `/recipe/${syntheticRecipe.id}` });
   await view.findByText('On the stove');
 
-  await fireEvent.press(view.getByRole('button', { name: 'Edit with ChatGPT' }));
+  await fireEvent.press(view.getByRole('button', { name: 'Share recipe' }));
 
   await view.findByText('File sharing is unavailable on this device.');
   expect(Sharing.shareAsync).not.toHaveBeenCalled();
@@ -109,7 +109,7 @@ it('shows a retryable error if the native file share request fails', async () =>
   const view = await renderRouter(miseRoutes, { initialUrl: `/recipe/${syntheticRecipe.id}` });
   await view.findByText('On the stove');
 
-  await fireEvent.press(view.getByRole('button', { name: 'Edit with ChatGPT' }));
+  await fireEvent.press(view.getByRole('button', { name: 'Share recipe' }));
 
   await view.findByText('No compatible app is available.');
   expect(view.getByText('Recipe was not shared')).toBeTruthy();

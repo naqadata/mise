@@ -1,7 +1,7 @@
 import { AppState } from 'react-native';
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type PropsWithChildren } from 'react';
 import { checkCookbookHealth } from './cookbookApi';
-import { clearOfflineCookbook, offlinePhotoUri, readOfflineCookbook, type OfflineCookbookSnapshot } from './offlineCookbook';
+import { clearDeletedOfflineRecipeSuppression, clearOfflineCookbook, offlinePhotoUri, readOfflineCookbook, suppressDeletedOfflineRecipe, type OfflineCookbookSnapshot } from './offlineCookbook';
 import { refreshOfflineCookbook } from './offlineCookbookRepository';
 
 type Snapshot = OfflineCookbookSnapshot & { generation: string };
@@ -14,6 +14,8 @@ type CookbookCacheContextValue = {
   connection: 'checking' | 'online' | 'offline';
   refresh: () => Promise<boolean>;
   clear: () => Promise<boolean>;
+  forgetRecipe: (id: string) => Promise<boolean>;
+  restoreRecipe: (id: string) => Promise<boolean>;
   photoUri: (reference: string) => string | null;
 };
 
@@ -88,6 +90,34 @@ export function CookbookCacheProvider({ children, autoRefresh = true }: PropsWit
     }
   }, []);
 
+  const forgetRecipe = useCallback(async (id: string) => {
+    try {
+      await suppressDeletedOfflineRecipe(id);
+      setSnapshot((current) => current ? { ...current, records: current.records.filter((record) => record.id !== id) } : current);
+      setCacheError('');
+      return true;
+    } catch {
+      setSnapshot((current) => current ? { ...current, records: current.records.filter((record) => record.id !== id) } : current);
+      setCacheError('The delete was not sent because its offline copy could not be safely suppressed. Check storage and try again.');
+      return false;
+    }
+  }, []);
+
+  const restoreRecipe = useCallback(async (id: string) => {
+    try {
+      const current = await readOfflineCookbook();
+      // The live recipe GET that calls this proves the server still has the recipe.
+      // Refreshing replaces any older cached revision after removing the suppression.
+      await clearDeletedOfflineRecipeSuppression(id);
+      setSnapshot(current ? { ...current, records: current.records.filter((record) => record.id !== id) } : current);
+      setCacheError('');
+      return await refresh();
+    } catch {
+      setCacheError('The recipe is current online, but its offline copy could not be refreshed.');
+      return false;
+    }
+  }, [refresh]);
+
   const value = useMemo<CookbookCacheContextValue>(() => ({
     snapshot,
     loaded,
@@ -97,8 +127,10 @@ export function CookbookCacheProvider({ children, autoRefresh = true }: PropsWit
     connection,
     refresh,
     clear,
+    forgetRecipe,
+    restoreRecipe,
     photoUri: (reference) => offlinePhotoUri(snapshot, reference),
-  }), [snapshot, loaded, refreshing, cacheError, refreshError, connection, refresh, clear]);
+  }), [snapshot, loaded, refreshing, cacheError, refreshError, connection, refresh, clear, forgetRecipe, restoreRecipe]);
   return <CookbookCacheContext.Provider value={value}>{children}</CookbookCacheContext.Provider>;
 }
 

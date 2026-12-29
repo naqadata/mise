@@ -9,12 +9,12 @@ import { Image, Pressable, StyleSheet, Text, TextInput, View, type ScrollViewIns
 import { AppState, Page } from '../../components/AppState';
 import { useCookbookCache } from '../../cookbook/CookbookCacheProvider';
 import { useFavorites } from '../../cookbook/FavoritesProvider';
-import { getRecipe, type Recipe, type RecipeInstructionGroup, type RecipeRecord, type RecipeStep } from '../../cookbook/cookbookApi';
+import { deleteRecipe, getRecipe, type Recipe, type RecipeInstructionGroup, type RecipeRecord, type RecipeStep } from '../../cookbook/cookbookApi';
 import { getRecipeWithOfflineFallback } from '../../cookbook/offlineCookbookRepository';
 import { createRecipeShareFileName, createRecipeShareJson } from '../../cookbook/recipeSharing';
+import { methodKey as cookMethodKey, sessionKey } from '../../cooking/cookSession';
 import { useSettings } from '../../settings/SettingsProvider';
 
-function methodKey(id: string) { return `mise.cookMethods.v1.${encodeURIComponent(id)}`; }
 type MethodState = { version: 1; methodProgress: Record<string, unknown>; selectedMethodId?: string };
 
 function parseMethodState(raw: string | null): MethodState {
@@ -82,18 +82,25 @@ export default function RecipeDetailScreen() {
   const favorites = useFavorites();
   const cookbookCache = useCookbookCache();
   const [record, setRecord] = useState<RecipeRecord | null>(null);
+  const [recordRequestId, setRecordRequestId] = useState('');
   const [loading, setLoading] = useState(true);
-  const [error, setError] = useState('');
+  const [loadError, setLoadError] = useState<{ id: string; message: string } | null>(null);
   const [retryCount, setRetryCount] = useState(0);
   const [selectedMethodId, setSelectedMethodId] = useState('');
   const methodSaveQueue = useRef<Promise<void>>(Promise.resolve());
-  const [methodSaveError, setMethodSaveError] = useState(false);
+  const [methodSaveErrorId, setMethodSaveErrorId] = useState('');
   const [targetServings, setTargetServings] = useState('');
-  const [photoFailed, setPhotoFailed] = useState(false);
+  const [photoFailedId, setPhotoFailedId] = useState('');
   const [sharing, setSharing] = useState(false);
   const [shareError, setShareError] = useState('');
+  const [deleting, setDeleting] = useState(false);
+  const [deleteError, setDeleteError] = useState('');
+  const [deleteNeedsReload, setDeleteNeedsReload] = useState(false);
+  const restoreAfterConflict = useRef(false);
   const [activeSection, setActiveSection] = useState<'ingredients' | 'instructions'>('ingredients');
   const [optionsExpanded, setOptionsExpanded] = useState(false);
+  const [moreExpanded, setMoreExpanded] = useState(false);
+  const [deleteConfirm, setDeleteConfirm] = useState(false);
   const scrollViewRef = useRef<ScrollViewInstance>(null);
   const sectionTabHeight = useRef(48);
   const sectionOffsets = useRef({ ingredients: 0, instructions: 0 });
@@ -114,36 +121,40 @@ export default function RecipeDetailScreen() {
     sectionReadOffsets.current = { ingredients: 0, instructions: 0 };
     programmaticSection.current = null;
     const controller = new AbortController();
-    setLoading(true);
-    setRecord(null);
-    setError('');
-    setMethodSaveError(false);
-    setPhotoFailed(false);
     void getRecipeWithOfflineFallback(id, controller.signal).then(async (loaded) => {
       const recipe = loaded.payload.recipe;
       const methods = recipeMethods(recipe as RecipeWithMethods);
       const fallback = recipe.defaultMethodId || methods[0]?.id || '';
       let chosen = fallback;
       try {
-        const stored = parseMethodState(await AsyncStorage.getItem(methodKey(loaded.id)));
+        const stored = parseMethodState(await AsyncStorage.getItem(cookMethodKey(loaded.id)));
         if (stored.selectedMethodId && methods.some((method) => method.id === stored.selectedMethodId)) chosen = stored.selectedMethodId;
       } catch {
-        if (active) setMethodSaveError(true);
+        if (active) setMethodSaveErrorId(id);
       }
       if (!active) return;
+      if (restoreAfterConflict.current) {
+        restoreAfterConflict.current = false;
+        void cookbookCache.restoreRecipe(loaded.id);
+      }
       setSelectedMethodId(chosen);
       setTargetServings(defaultServingText(recipe));
       setRecord(loaded);
-      setError('');
+      setRecordRequestId(id);
+      setLoadError(null);
     }).catch((reason: unknown) => {
-      if (active) setError(reason instanceof Error ? reason.message : 'The recipe could not be loaded.');
+      if (active) setLoadError({ id, message: reason instanceof Error ? reason.message : 'The recipe could not be loaded.' });
     }).finally(() => {
       if (active) setLoading(false);
     });
     return () => { active = false; controller.abort(); };
-  }, [id, retryCount]);
+  }, [id, retryCount, cookbookCache.restoreRecipe]);
 
-  const rawRecipe = record?.payload.recipe;
+  const error = loadError?.id === id ? loadError.message : '';
+  const methodSaveError = methodSaveErrorId === id;
+  const photoFailed = photoFailedId === id;
+  const isCurrentRecord = recordRequestId === id;
+  const rawRecipe = isCurrentRecord ? record?.payload.recipe : undefined;
   const methods = useMemo(() => rawRecipe ? recipeMethods(rawRecipe as RecipeWithMethods) : [], [rawRecipe]);
   const methodId = methods.some((method) => method.id === selectedMethodId) ? selectedMethodId : rawRecipe?.defaultMethodId || methods[0]?.id || '';
   const recipe = useMemo(() => {
@@ -161,20 +172,20 @@ export default function RecipeDetailScreen() {
   const updateMethod = (next: string) => {
     if (!methods.some((method) => method.id === next)) return;
     setSelectedMethodId(next);
-    setMethodSaveError(false);
-    void saveSelectedMethod(next).catch(() => setMethodSaveError(true));
+    setMethodSaveErrorId('');
+    void saveSelectedMethod(next).catch(() => setMethodSaveErrorId(id));
   };
 
   const saveMethodAgain = () => {
     if (!selectedMethodId) return;
-    setMethodSaveError(false);
-    void saveSelectedMethod(selectedMethodId).catch(() => setMethodSaveError(true));
+    setMethodSaveErrorId('');
+    void saveSelectedMethod(selectedMethodId).catch(() => setMethodSaveErrorId(id));
   };
 
   async function saveSelectedMethod(next: string) {
     const save = methodSaveQueue.current.catch(() => undefined).then(async () => {
-      const current = parseMethodState(await AsyncStorage.getItem(methodKey(id)));
-      await AsyncStorage.setItem(methodKey(id), JSON.stringify({ ...current, selectedMethodId: next } satisfies MethodState));
+      const current = parseMethodState(await AsyncStorage.getItem(cookMethodKey(id)));
+      await AsyncStorage.setItem(cookMethodKey(id), JSON.stringify({ ...current, selectedMethodId: next } satisfies MethodState));
     });
     methodSaveQueue.current = save;
     await save;
@@ -206,8 +217,34 @@ export default function RecipeDetailScreen() {
     }
   }
 
-  if (loading && !record) return <Page title="Recipe" description="Loading the selected recipe."><AppState kind="loading" title="Loading recipe" description="Reading the canonical recipe from your private cookbook." /></Page>;
-  if (error || !record || !recipe) return <Page title="Recipe unavailable" description="Return to your cookbook or retry the request."><AppState kind="error" title="Recipe unavailable" description={error || 'This recipe could not be loaded.'} actionLabel="Try again" onAction={() => setRetryCount((count) => count + 1)} /><Pressable accessibilityRole="button" onPress={goBack} style={[styles.backButton, { borderColor: colors.divider }]}><Text style={{ color: colors.action, fontWeight: '700' }}>Back to cookbook</Text></Pressable></Page>;
+  async function confirmDelete() {
+    if (!record || deleting || cookbookCache.connection !== 'online') return;
+    setDeleting(true);
+    setDeleteError('');
+    try {
+      // Persist suppression before the server mutation. If storage is unavailable,
+      // leave the server recipe untouched so it cannot return from an old cache.
+      if (!(await cookbookCache.forgetRecipe(record.id))) {
+        throw new Error('The delete was not sent because the offline copy could not be safely suppressed. Check storage and try again.');
+      }
+      await deleteRecipe(record.id, record.revision);
+      if (favorites.isFavorite(record.id)) favorites.toggleFavorite(record.id);
+      await AsyncStorage.removeItem(sessionKey(record.id)).catch(() => undefined);
+      await AsyncStorage.removeItem(cookMethodKey(record.id)).catch(() => undefined);
+      goBack();
+    } catch (reason) {
+      const message = reason instanceof Error ? reason.message : 'The recipe could not be deleted. Try again.';
+      setDeleteError(message);
+      const needsReload = message.startsWith('This recipe changed') || message.startsWith('This recipe no longer exists');
+      restoreAfterConflict.current = needsReload;
+      setDeleteNeedsReload(needsReload);
+    } finally {
+      setDeleting(false);
+    }
+  }
+
+  if (loading || (!isCurrentRecord && !error)) return <Page title="Recipe" description="Loading the selected recipe."><AppState kind="loading" title="Loading recipe" description="Reading the canonical recipe from your private cookbook." /></Page>;
+  if (error || !isCurrentRecord || !record || !recipe) return <Page title="Recipe unavailable" description="Return to your cookbook or retry the request."><AppState kind="error" title="Recipe unavailable" description={error || 'This recipe could not be loaded.'} actionLabel="Try again" onAction={() => { setLoading(true); setRetryCount((count) => count + 1); }} /><Pressable accessibilityRole="button" onPress={goBack} style={[styles.backButton, { borderColor: colors.divider }]}><Text style={{ color: colors.action, fontWeight: '700' }}>Back to cookbook</Text></Pressable></Page>;
 
   const cachedPhotoUrl = photo ? cookbookCache.photoUri(photo.reference) : null;
   const firstImageUrl = photo && (cachedPhotoUrl || cookbookCache.connection !== 'offline') ? cachedPhotoUrl || photo.reference : undefined;
@@ -226,8 +263,10 @@ export default function RecipeDetailScreen() {
       header={<View style={styles.detailToolbar}>
         <Pressable accessibilityRole="button" accessibilityLabel="Back to cookbook" onPress={goBack} style={styles.toolbarAction}><Text style={[styles.toolbarIcon, { color: colors.action }]}>←</Text></Pressable>
         <View style={styles.toolbarActions}>
+          <Pressable accessibilityRole="button" accessibilityLabel="Start or resume cooking" accessibilityState={{ disabled: deleting }} disabled={deleting} onPress={() => router.push({ pathname: '/session/[id]', params: { id, targetServings } })} style={[styles.playAction, { backgroundColor: colors.action }]}><Text style={[styles.playIcon, { color: colors.onAction }]}>▶</Text></Pressable>
           <Pressable accessibilityRole="button" accessibilityLabel={favorites.isFavorite(id) ? 'Remove favorite' : 'Add favorite'} accessibilityState={{ selected: favorites.isFavorite(id), disabled: !favorites.canWrite }} disabled={!favorites.canWrite} onPress={() => favorites.toggleFavorite(id)} style={[styles.toolbarAction, { opacity: favorites.canWrite ? 1 : 0.55 }]}><Text style={[styles.toolbarIcon, { color: favorites.isFavorite(id) ? colors.sage : colors.action }]}>{favorites.isFavorite(id) ? '★' : '☆'}</Text></Pressable>
-          <Pressable accessibilityRole="button" accessibilityLabel="Edit with ChatGPT" accessibilityState={{ disabled: sharing }} disabled={sharing} onPress={() => { void shareRecipe(); }} style={[styles.toolbarAction, { opacity: sharing ? 0.6 : 1 }]}><Text style={[styles.toolbarIcon, { color: colors.action }]}>✎</Text></Pressable>
+          <Pressable accessibilityRole="button" accessibilityLabel="Share recipe" accessibilityState={{ disabled: sharing }} disabled={sharing} onPress={() => { void shareRecipe(); }} style={[styles.toolbarAction, { opacity: sharing ? 0.6 : 1 }]}><Text style={[styles.toolbarIcon, { color: colors.action }]}>↗</Text></Pressable>
+          <Pressable accessibilityRole="button" accessibilityLabel="More recipe actions" accessibilityState={{ expanded: moreExpanded }} onPress={() => setMoreExpanded((expanded) => !expanded)} style={[styles.toolbarAction, { borderColor: colors.divider, borderWidth: 1 }]}><Text style={[styles.toolbarIcon, { color: colors.action }]}>⋮</Text></Pressable>
         </View>
       </View>}
       scrollViewRef={scrollViewRef}
@@ -262,9 +301,21 @@ export default function RecipeDetailScreen() {
       onScrollEndDrag={() => { programmaticSection.current = null; }}
       onMomentumScrollEnd={() => { programmaticSection.current = null; }}
     >
-      <Pressable accessibilityRole="button" onPress={() => router.push({ pathname: '/session/[id]', params: { id, targetServings } })} style={[styles.startCooking, { backgroundColor: colors.action }]}>
-        <Text style={{ color: colors.onAction, fontWeight: '700', fontSize: 16 }}>Start or resume cooking</Text>
-      </Pressable>
+      {moreExpanded && <View accessibilityRole="menu" accessibilityLabel="More recipe actions" style={[styles.nativeOverflow, { borderColor: colors.divider, backgroundColor: colors.surface }]}>
+        <Pressable accessibilityRole="menuitem" accessibilityLabel="Delete recipe" accessibilityState={{ disabled: cookbookCache.connection !== 'online' || deleting }} disabled={cookbookCache.connection !== 'online' || deleting} onPress={() => setDeleteConfirm(true)} style={styles.overflowAction}><Text style={{ color: colors.error, fontWeight: '600' }}>{deleting ? 'Deleting…' : 'Delete recipe'}</Text></Pressable>
+        {cookbookCache.connection !== 'online' && <Text style={[styles.notice, { color: colors.muted }]}>Connect to your cookbook to delete this recipe.</Text>}
+      </View>}
+      {deleteConfirm && <View accessibilityRole="alert" style={[styles.nativeConfirm, { borderColor: colors.error, backgroundColor: colors.surface }]}>
+        <Text accessibilityRole="header" style={[styles.groupTitle, { color: colors.ink }]}>Delete {recipe.title}?</Text>
+        <Text style={[styles.body, { color: colors.ink }]}>This permanently deletes the recipe. This cannot be undone.</Text>
+        {deleteError ? <Text accessibilityRole="alert" style={[styles.notice, { color: colors.error }]}>{deleteError}</Text> : null}
+        <View style={styles.confirmActions}>
+          <Pressable accessibilityRole="button" disabled={deleting} onPress={() => { setDeleteConfirm(false); setDeleteError(''); }} style={[styles.confirmButton, { borderColor: colors.divider }]}><Text style={{ color: colors.ink, fontWeight: '600' }}>Cancel</Text></Pressable>
+          {deleteError && deleteNeedsReload
+            ? <Pressable accessibilityRole="button" disabled={deleting || cookbookCache.connection !== 'online'} onPress={() => { setDeleteConfirm(false); setDeleteError(''); setDeleteNeedsReload(false); setRetryCount((count) => count + 1); }} style={[styles.confirmButton, { borderColor: colors.action }]}><Text style={{ color: colors.action, fontWeight: '700' }}>Reload recipe</Text></Pressable>
+            : <Pressable accessibilityRole="button" disabled={deleting || cookbookCache.connection !== 'online'} onPress={() => { void confirmDelete(); }} style={[styles.confirmButton, { borderColor: colors.error, backgroundColor: colors.error }]}><Text style={{ color: colors.onAction, fontWeight: '700' }}>{deleting ? 'Deleting…' : 'Delete permanently'}</Text></Pressable>}
+        </View>
+      </View>}
       <View style={[styles.optionsCard, { borderColor: colors.divider, backgroundColor: colors.surface }]}>
         <Pressable accessibilityRole="button" accessibilityState={{ expanded: optionsExpanded }} onPress={() => setOptionsExpanded((expanded) => !expanded)} style={styles.optionsToggle}>
           <Text style={[styles.optionsTitle, { color: colors.ink }]}>Options</Text>
@@ -282,7 +333,7 @@ export default function RecipeDetailScreen() {
       {favorites.loadError && <AppState kind="error" title="Favorite choices could not be read" description="Favorite changes are paused to protect saved choices. Retry loading before making changes." actionLabel="Retry loading favorites" onAction={favorites.retryLoad} />}
       {favorites.saveError && <AppState kind="error" title="Favorite could not be saved" description="Your current choice is active for this session." actionLabel="Retry saving favorite" onAction={favorites.retrySave} />}
       {methodSaveError && <AppState kind="error" title="Cooking method could not be saved" description="Your selected method is still active for this view." actionLabel="Retry saving method" onAction={saveMethodAgain} />}
-      {firstImageUrl && !photoFailed && <Image accessibilityLabel={photo?.caption || `${recipe.title} photo`} source={{ uri: firstImageUrl }} onError={() => setPhotoFailed(true)} resizeMode="cover" style={styles.photo} />}
+      {firstImageUrl && !photoFailed && <Image accessibilityLabel={photo?.caption || `${recipe.title} photo`} source={{ uri: firstImageUrl }} onError={() => setPhotoFailedId(id)} resizeMode="cover" style={styles.photo} />}
       {photoFailed && <AppState kind="empty" title="Photo unavailable" description={photo?.caption || 'The recipe photo could not be loaded.'} />}
       {!firstImageUrl && recipe.photos?.length ? <AppState kind="empty" title="Photo unavailable" description={cookbookCache.connection === 'offline' ? 'This photo is not saved on this device.' : 'This photo reference is not currently served by the cookbook API.'} /> : null}
       {recipe.description ? <Text style={[styles.description, { color: colors.muted }]}>{recipe.description}</Text> : null}
@@ -329,6 +380,13 @@ const styles = StyleSheet.create({
   toolbarActions: { flexDirection: 'row', alignItems: 'center', gap: 8 },
   toolbarAction: { minWidth: 44, minHeight: 44, alignItems: 'center', justifyContent: 'center', borderRadius: 10 },
   toolbarIcon: { fontSize: 24, lineHeight: 28, textAlign: 'center', textAlignVertical: 'center', includeFontPadding: false, fontWeight: '600' },
+  playAction: { minWidth: 44, minHeight: 44, alignItems: 'center', justifyContent: 'center', borderRadius: 10 },
+  playIcon: { fontSize: 18, lineHeight: 24, textAlign: 'center', includeFontPadding: false },
+  nativeOverflow: { gap: 4, borderWidth: 1, borderRadius: 10, padding: 8 },
+  overflowAction: { minHeight: 44, justifyContent: 'center', paddingHorizontal: 8 },
+  nativeConfirm: { gap: 10, borderWidth: 1, borderRadius: 10, padding: 12 },
+  confirmActions: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'flex-end', gap: 8 },
+  confirmButton: { minHeight: 44, justifyContent: 'center', borderWidth: 1, borderRadius: 8, paddingHorizontal: 12 },
   actionRow: { flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: 12 },
   sectionTabs: { width: '100%', flexDirection: 'row', borderBottomWidth: StyleSheet.hairlineWidth },
   sectionTab: { flex: 1, minHeight: 48, justifyContent: 'center', paddingHorizontal: 8, borderBottomWidth: 2 },

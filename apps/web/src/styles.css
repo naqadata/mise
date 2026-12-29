@@ -412,8 +412,10 @@ button:disabled { cursor: not-allowed; opacity: .5; }
   .recipe-detail-columns { display: block; }
   .detail-back, .detail-actions { display: none; }
   .detail-mobile-toolbar { display: flex; min-height: 48px; align-items: center; justify-content: space-between; gap: 12px; }
-  .detail-toolbar-actions { display: flex; align-items: center; gap: 6px; }
-  .detail-toolbar-back, .detail-icon-action, .detail-overflow > summary { display: grid; width: 44px; min-height: 44px; place-items: center; padding: 0; border: 0; border-radius: 8px; background: transparent; color: var(--action); font-size: 24px; line-height: 1; text-align: center; cursor: pointer; }
+  .detail-toolbar-actions { display: flex; align-items: center; gap: 4px; }
+  .detail-toolbar-back, .detail-icon-action, .detail-play-action, .detail-overflow > summary { display: grid; width: 44px; min-height: 44px; place-items: center; padding: 0; border: 0; border-radius: 8px; background: transparent; color: var(--action); font-size: 24px; line-height: 1; text-align: center; cursor: pointer; }
+  .detail-play-action { border: 1px solid var(--action); background: var(--action); color: var(--on-action); font-size: 18px; }
+  .detail-play-action:disabled { opacity: .55; cursor: not-allowed; }
   .detail-icon-action { border: 1px solid var(--divider); background: var(--surface); }
   .detail-overflow { position: relative; }
   .detail-overflow > summary { list-style: none; border: 1px solid var(--divider); background: var(--surface); font-size: 20px; }
@@ -421,8 +423,7 @@ button:disabled { cursor: not-allowed; opacity: .5; }
   .detail-overflow-menu { position: absolute; z-index: 5; top: calc(100% + 6px); right: 0; display: grid; min-width: 176px; padding: 6px; border: 1px solid var(--divider); border-radius: 8px; background: var(--surface); box-shadow: 0 4px 16px rgb(0 0 0 / 14%); }
   .detail-overflow-menu button, .detail-overflow-menu a { min-height: 44px; display: flex; align-items: center; padding: 8px 10px; border: 0; border-radius: 5px; background: transparent; color: var(--ink); text-align: left; text-decoration: none; }
   .detail-overflow-menu button:hover, .detail-overflow-menu a:hover { background: var(--page); }
-  .detail-mobile-start { display: block; width: 100%; min-height: 48px; margin: 12px 0; border: 0; border-radius: 8px; background: var(--action); color: var(--on-action); font: inherit; font-weight: 700; }
-  .detail-mobile-start:disabled { opacity: .55; }
+  .detail-mobile-start { display: none; }
   .detail-options { margin: 0 0 12px; border: 1px solid var(--divider); border-radius: 8px; background: var(--surface); }
   .detail-options-toggle { display: flex; width: 100%; min-height: 46px; align-items: center; gap: 10px; padding: 0 12px; border: 0; background: transparent; text-align: left; cursor: pointer; }
   .detail-options-toggle strong { color: var(--ink); }
@@ -595,6 +596,7 @@ textarea::placeholder { color: var(--muted); opacity: 1; }
 @media (max-width: 380px) {
   .workspace { padding-right: 16px; padding-left: 16px; }
   .workspace-heading { padding-top: 30px; }
+  .detail-mobile-tabs { width: calc(100% + 32px); margin-right: -16px; margin-left: -16px; padding-right: 16px; padding-left: 16px; }
   .status-card { gap: 11px; padding: 18px 13px; }
   .status-tag { font-size: 9px; padding: 6px; }
   .mobile-nav .nav-link { font-size: 10px; }

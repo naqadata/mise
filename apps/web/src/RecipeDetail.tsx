@@ -225,9 +225,10 @@ export function RecipeDetail({ id, onBack, onEdit, onDuplicate, favorite, favori
       <nav className="detail-mobile-toolbar" aria-label="Recipe actions">
         <button className="detail-toolbar-back" aria-label="Back to cookbook" onClick={onBack}>←</button>
         <div className="detail-toolbar-actions">
+          <button className="detail-play-action" aria-label="Start or resume cooking" disabled={!currentSession} onClick={() => setIsCooking(true)}>▶</button>
           <button className="detail-icon-action" aria-label={favorite ? 'Remove favorite' : 'Add favorite'} aria-pressed={favorite} onClick={onToggleFavorite}>{favorite ? '★' : '☆'}</button>
           <button className="detail-icon-action" aria-label="Edit recipe" onClick={onEdit}>✎</button>
-          <details className="detail-overflow"><summary aria-label="More recipe actions">•••</summary><div className="detail-overflow-menu"><button onClick={() => window.print()}>Print recipe</button><button onClick={onDuplicate}>Duplicate</button><a href={`/api/recipes/${encodeURIComponent(id)}/export`}>Export JSON</a><button onClick={() => { setActionError(''); dialog.current?.showModal(); }}>Delete recipe</button></div></details>
+        <details className="detail-overflow"><summary aria-label="More recipe actions">⋮</summary><div className="detail-overflow-menu"><button onClick={() => window.print()}>Print recipe</button><button onClick={onDuplicate}>Duplicate</button><a href={`/api/recipes/${encodeURIComponent(id)}/export`}>Export JSON</a><button onClick={() => { setActionError(''); dialog.current?.showModal(); }}>Delete recipe</button></div></details>
         </div>
       </nav>
       <header className="recipe-detail-header"><div><p className="eyebrow">{recipe.category || 'RECIPE'}{recipe.cuisine ? ` · ${recipe.cuisine}` : ''}</p><h1>{recipe.title}</h1>{recipe.description && <p className="recipe-description">{recipe.description}</p>}

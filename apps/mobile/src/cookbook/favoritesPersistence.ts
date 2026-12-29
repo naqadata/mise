@@ -1,6 +1,10 @@
 export type FavoriteStorage = { setItem: (key: string, value: string) => Promise<unknown> };
 const FAVORITES_KEY = 'mise.favoriteIds';
 
+export function removeDeletedFavorites(ids: string[], deletedIds: ReadonlySet<string>): string[] {
+  return ids.filter((id) => !deletedIds.has(id));
+}
+
 export function createFavoritesWriteQueue(
   storage: FavoriteStorage,
   onFailureChange: (failed: boolean) => void,
@@ -9,6 +13,7 @@ export function createFavoritesWriteQueue(
   let version = 0;
   let inFlight = false;
   let failed = false;
+  let retryRequested = false;
 
   function setFailed(value: boolean) {
     if (failed === value) return;
@@ -39,6 +44,10 @@ export function createFavoritesWriteQueue(
         }
       } finally {
         inFlight = false;
+        if (retryRequested) {
+          retryRequested = false;
+          flush();
+        }
       }
     })();
   }
@@ -50,7 +59,9 @@ export function createFavoritesWriteQueue(
       flush();
     },
     retry() {
-      if (failed) flush();
+      if (!failed) return;
+      if (inFlight) retryRequested = true;
+      else flush();
     },
   };
 }

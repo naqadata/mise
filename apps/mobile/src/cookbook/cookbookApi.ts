@@ -124,3 +124,27 @@ export function searchRecipes(criteria: RecipeSearchCriteria, signal?: AbortSign
 export function getRecipe(id: string, signal?: AbortSignal): Promise<RecipeRecord> {
   return requestJson(`/api/recipes/${encodeURIComponent(id)}`, { signal });
 }
+
+export async function deleteRecipe(id: string, revision: number): Promise<void> {
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
+  try {
+    const response = await fetch(endpoint(`/api/recipes/${encodeURIComponent(id)}`), {
+      method: 'DELETE',
+      cache: 'no-store',
+      headers: { 'If-Match': `"${revision}"`, Origin: API_ORIGIN || '' },
+      signal: controller.signal,
+    });
+    if (response.status === 409) throw new CookbookApiError('This recipe changed since you opened it. Reload and review it before deleting.', 409, 'http');
+    if (response.status === 404) throw new CookbookApiError('This recipe no longer exists. Return to the cookbook to refresh.', 404, 'http');
+    if (response.status !== 204) {
+      throw new CookbookApiError(`The recipe could not be deleted (HTTP ${response.status}). Try again.`, response.status, 'http');
+    }
+  } catch (error) {
+    if (error instanceof CookbookApiError) throw error;
+    if (error instanceof Error && error.name === 'AbortError') throw new CookbookApiError('The delete request timed out. Check the cookbook before trying again.', undefined, 'timeout');
+    throw new CookbookApiError('Could not reach the cookbook service. Check the trusted LAN connection and try again.', undefined, 'network');
+  } finally {
+    clearTimeout(timeout);
+  }
+}
