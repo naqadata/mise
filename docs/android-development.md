@@ -4,7 +4,7 @@ The native client lives in `apps/mobile` as an Expo SDK 58 development build. Th
 
 ## Local setup
 
-Install the repository's pinned Node and pnpm versions with `mise install`. Before running Expo commands, copy `apps/mobile/.env.example` to `apps/mobile/.env` and set `EXPO_PUBLIC_MISE_API_ORIGIN` to the cookbook API origin. The example contains `http://cortana:8080`; `.env` is local and ignored by Git. Install Android Studio and its Android SDK/platform tools locally; keep SDK paths and device-specific settings out of source control.
+Install the repository's pinned Node and pnpm versions with `mise install`. Before running Expo commands, copy `apps/mobile/.env.example` to `apps/mobile/.env` and set `EXPO_PUBLIC_MISE_API_ORIGIN` to your trusted cookbook API origin. The example leaves it empty so builds fail until configured; `.env` is local and ignored by Git. Install Android Studio and its Android SDK/platform tools locally; keep SDK paths and device-specific settings out of source control.
 
 ```sh
 # First setup only; edit the existing file when changing origins.

@@ -4,6 +4,21 @@ set -euo pipefail
 MOBILE_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 REPOSITORY_ROOT="$(cd "$MOBILE_DIR/../.." && pwd)"
 APP_CONFIG="$MOBILE_DIR/app.json"
+RELEASE_REPOSITORY="${MISE_ANDROID_RELEASE_REPOSITORY:-}"
+if [[ ! "$RELEASE_REPOSITORY" =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ ]]; then
+  echo "Set MISE_ANDROID_RELEASE_REPOSITORY to the private owner/repository used for distribution." >&2
+  exit 1
+fi
+CERTIFICATE_FILE="${MISE_ANDROID_CERTIFICATE_FILE:-$MOBILE_DIR/.local/release-certificate.sha256}"
+if [[ ! -f "$CERTIFICATE_FILE" ]]; then
+  echo "Set MISE_ANDROID_CERTIFICATE_FILE or create apps/mobile/.local/release-certificate.sha256 with the trusted signing fingerprint." >&2
+  exit 1
+fi
+EXPECTED_SHA256="$(tr -d '[:space:]' < "$CERTIFICATE_FILE" | tr '[:upper:]' '[:lower:]')"
+if [[ ! "$EXPECTED_SHA256" =~ ^[0-9a-f]{64}$ ]]; then
+  echo "The trusted signing fingerprint must contain exactly 64 hexadecimal characters." >&2
+  exit 1
+fi
 
 if [[ $# -ne 1 ]]; then
   echo "Usage: $0 android-v<version>" >&2
@@ -53,7 +68,12 @@ if [[ "$VALIDATED_COMMIT" != "$(git -C "$REPOSITORY_ROOT" rev-parse origin/main)
   exit 1
 fi
 
-IS_PRIVATE="$(gh repo view naqadata/mise --json isPrivate --jq .isPrivate)"
+ORIGIN_REPOSITORY="$(unset GH_REPO; cd "$REPOSITORY_ROOT" && gh repo view --json nameWithOwner --jq .nameWithOwner)"
+if [[ "$(printf '%s' "$ORIGIN_REPOSITORY" | tr '[:upper:]' '[:lower:]')" != "$(printf '%s' "$RELEASE_REPOSITORY" | tr '[:upper:]' '[:lower:]')" ]]; then
+  echo "The release repository must match this checkout's origin." >&2
+  exit 1
+fi
+IS_PRIVATE="$(gh repo view "$RELEASE_REPOSITORY" --json isPrivate --jq .isPrivate)"
 if [[ "$IS_PRIVATE" != "true" ]]; then
   echo "Refusing to distribute an APK from a non-private repository." >&2
   exit 1
@@ -83,7 +103,6 @@ if [[ "$PACKAGE_METADATA" != *"name='$EXPECTED_PACKAGE'"* || "$PACKAGE_METADATA"
   exit 1
 fi
 CERTIFICATE_SHA256="$("$BUILD_TOOLS" verify --print-certs "$APK" | awk '/certificate SHA-256 digest:/{print tolower($NF); exit}')"
-EXPECTED_SHA256="$(tr -d '[:space:]' < "$MOBILE_DIR/release-certificate.sha256")"
 if [[ "$CERTIFICATE_SHA256" != "$EXPECTED_SHA256" ]]; then
   echo "APK certificate does not match the reviewed Mise signing identity." >&2
   exit 1
@@ -91,8 +110,8 @@ fi
 "$BUILD_TOOLS" verify "$APK"
 
 gh release create "$TAG" "$APK" \
-  --repo naqadata/mise \
+  --repo "$RELEASE_REPOSITORY" \
   --target "$VALIDATED_COMMIT" \
   --draft \
   --title "Mise Android $EXPECTED_VERSION" \
-  --notes "Privately distributed Mise Android APK. Built and verified from reviewed origin/main commit $VALIDATED_COMMIT. Verify the APK certificate against the repository release-certificate fingerprint before installing."
+  --notes "Privately distributed Mise Android APK. Built and verified from reviewed origin/main commit $VALIDATED_COMMIT. Verify the APK certificate against your independently trusted signing fingerprint before installing."

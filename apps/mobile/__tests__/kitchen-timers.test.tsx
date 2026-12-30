@@ -1,6 +1,6 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as Notifications from 'expo-notifications';
-import { cleanup, fireEvent, renderRouter, waitFor } from 'expo-router/testing-library';
+import { act, cleanup, fireEvent, renderRouter, waitFor } from 'expo-router/testing-library';
 import { Platform, Pressable, Text } from 'react-native';
 import { KITCHEN_TIMER_STORAGE_KEY, type KitchenTimer } from '@mise/core/kitchen-timers';
 import { useKitchenTimers } from '../src/timers/KitchenTimersProvider';
@@ -24,6 +24,17 @@ function ConcurrentStartHarness() {
 function AlarmReconcileHarness() {
   const { enableAlarmAccess, storageReadable } = useKitchenTimers();
   return <><Text>{storageReadable ? 'Storage readable' : 'Storage unreadable'}</Text><Pressable accessibilityRole="button" onPress={() => void enableAlarmAccess()}><Text>Reconcile timer alarms</Text></Pressable></>;
+}
+
+function RetryRaceHarness() {
+  const { startTimer, retryLoad, enableAlarmAccess, ready, timers } = useKitchenTimers();
+  return <>
+    <Text>{ready ? 'Timers ready' : 'Timers loading'}</Text>
+    {timers.map(timer => <Text key={timer.id}>{timer.label}</Text>)}
+    <Pressable accessibilityRole="button" onPress={() => { void startTimer({ label: 'Queued timer', seconds: 300 }); }}><Text>Queue timer</Text></Pressable>
+    <Pressable accessibilityRole="button" onPress={retryLoad}><Text>Retry timers</Text></Pressable>
+    <Pressable accessibilityRole="button" onPress={() => { void enableAlarmAccess(); }}><Text>Refresh alarms</Text></Pressable>
+  </>;
 }
 
 beforeEach(async () => {
@@ -158,6 +169,69 @@ it('keeps concurrent independent starts and schedules both alarms', async () => 
     expect(stored.map(timer => timer.label).sort()).toEqual(['Pasta', 'Sauce']);
   });
   expect(Notifications.scheduleNotificationAsync).toHaveBeenCalledTimes(2);
+});
+
+it('does not replace a completed queued write with an older retry snapshot', async () => {
+  let releaseWrite!: () => void;
+  let releaseRead!: () => void;
+  const writeGate = new Promise<void>(resolve => { releaseWrite = resolve; });
+  const readGate = new Promise<void>(resolve => { releaseRead = resolve; });
+  let timerReads = 0;
+  jest.mocked(AsyncStorage.getItem).mockImplementation(async key => {
+    if (key !== KITCHEN_TIMER_STORAGE_KEY) return mockStorage.__INTERNAL_MOCK_STORAGE__[key] ?? null;
+    timerReads += 1;
+    const snapshot = mockStorage.__INTERNAL_MOCK_STORAGE__[key] ?? null;
+    if (timerReads > 1) await readGate;
+    return snapshot;
+  });
+  let writeStarted = false;
+  jest.mocked(AsyncStorage.setItem).mockImplementation(async (key, value) => {
+    if (key === KITCHEN_TIMER_STORAGE_KEY) { writeStarted = true; await writeGate; }
+    mockStorage.__INTERNAL_MOCK_STORAGE__[key] = value;
+  });
+  const routes = { ...miseRoutes, '(tabs)/retry-race': RetryRaceHarness };
+  const view = await renderRouter(routes, { initialUrl: '/(tabs)/retry-race' });
+  await view.findByText('Timers ready');
+  await fireEvent.press(view.getByRole('button', { name: 'Queue timer' }));
+  await waitFor(() => expect(writeStarted).toBe(true));
+  await fireEvent.press(view.getByRole('button', { name: 'Retry timers' }));
+  await act(async () => { for (let i = 0; i < 10; i += 1) await Promise.resolve(); });
+  expect(timerReads).toBe(1);
+  releaseWrite();
+  await waitFor(() => expect(mockStorage.__INTERNAL_MOCK_STORAGE__[KITCHEN_TIMER_STORAGE_KEY]).toContain('Queued timer'));
+  releaseRead();
+  await view.findByText('Timers ready');
+  await view.findByText('Queued timer');
+  await waitFor(() => expect(scheduled.some(item => item.content.data?.miseTimerId)).toBe(true));
+  expect(JSON.parse(mockStorage.__INTERNAL_MOCK_STORAGE__[KITCHEN_TIMER_STORAGE_KEY])[0].label).toBe('Queued timer');
+});
+
+it('does not cancel a newer alarm when an old reconciliation overlaps a retry', async () => {
+  const endsAt = Date.now() + 300_000;
+  const saved: KitchenTimer = { id: 'old', label: 'Old timer', durationSeconds: 300, status: 'running', createdAt: Date.now(), endsAt, remainingMs: null, finishedAt: null, alarmPending: false, alarmPlayed: false, updatedAt: Date.now(), updatedBy: 'test' };
+  await AsyncStorage.setItem(KITCHEN_TIMER_STORAGE_KEY, JSON.stringify([saved]));
+  const routes = { ...miseRoutes, '(tabs)/retry-race': RetryRaceHarness };
+  const view = await renderRouter(routes, { initialUrl: '/(tabs)/retry-race' });
+  await view.findByText('Old timer');
+  await waitFor(() => expect(scheduled).toHaveLength(1));
+  const newer = { ...saved, id: 'new', label: 'New timer' };
+  mockStorage.__INTERNAL_MOCK_STORAGE__[KITCHEN_TIMER_STORAGE_KEY] = JSON.stringify([newer]);
+  scheduled = [{ identifier: 'new-os-alarm', content: { data: { miseTimerId: newer.id, miseTimerEndAt: endsAt, miseTimerExact: true } }, trigger: {} }];
+  let release!: () => void;
+  const gate = new Promise<void>(resolve => { release = resolve; });
+  let enumerating = false;
+  jest.mocked(Notifications.getAllScheduledNotificationsAsync).mockImplementationOnce(async () => {
+    enumerating = true;
+    await gate;
+    return scheduled as never;
+  });
+  await fireEvent.press(view.getByRole('button', { name: 'Refresh alarms' }));
+  await waitFor(() => expect(enumerating).toBe(true));
+  await fireEvent.press(view.getByRole('button', { name: 'Retry timers' }));
+  release();
+  await view.findByText('New timer');
+  expect(Notifications.cancelScheduledNotificationAsync).not.toHaveBeenCalledWith('new-os-alarm');
+  expect(scheduled.some(item => item.identifier === 'new-os-alarm')).toBe(true);
 });
 
 it('replaces exact alarms with best-effort schedules after exact access is revoked', async () => {

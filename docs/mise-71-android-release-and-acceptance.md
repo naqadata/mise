@@ -19,7 +19,7 @@ The signed release workflow is:
    just apk
    ```
 
-4. After the PR is merged, check out the exact current, clean `origin/main` commit and prepare the private draft distribution. The helper builds a fresh signed APK from that checkout, verifies its package, configured version name and code, and signing certificate, then creates the draft tag explicitly at the same validated commit:
+4. After the PR is merged, check out the exact current, clean `origin/main` commit. Set `MISE_ANDROID_RELEASE_REPOSITORY` in the operator shell to its private `owner/repository` before preparing the draft. The helper requires the selected repository to match the checkout origin, builds a fresh signed APK, verifies its package, configured version name and code, and signing certificate, then creates the draft tag explicitly at the same validated commit:
 
    ```sh
    apps/mobile/scripts/android-release-publish.sh android-v1.0.1
@@ -29,9 +29,11 @@ The signed release workflow is:
 
 The release signing plugin fails `assembleRelease` when signing variables are absent and only reads passwords from the process environment. They are not written to app config, `gradle.properties`, logs, source control or the APK. Local signing material is kept under `~/Library/Application Support/Mise/Android/` with a restrictive file mode. The password is stored in the macOS login Keychain under `com.naqadata.mise.android-release`.
 
+For another local installation, the shell variables `MISE_ANDROID_KEYSTORE_PATH`, `MISE_ANDROID_KEY_ALIAS`, `MISE_ANDROID_KEYCHAIN_SERVICE`, and `MISE_ANDROID_KEYCHAIN_ACCOUNT` override those defaults for both signing initialization and release builds. Keep these settings in ignored operator configuration. The initialization helper imports an existing Android debug keystore; it does not generate a new identity for an existing installation.
+
 ### Signing identity, recovery and rotation
 
-The app already installed on the Poco was signed by the original local Android debug key (`androiddebugkey`). Rewrapping that same key in PKCS#12 preserves the signer, so Android can update the installed app without clearing its data. Its pinned SHA-256 certificate fingerprint is stored in `apps/mobile/release-certificate.sha256` and is checked after key import, after each APK build and before a draft upload. Android still identifies this as the original debug certificate; this is a private, single-user sideloading identity, not a Play Store signing key.
+An existing installation can be updated only with the same signing identity. Before importing or building, place its independently verified SHA-256 certificate fingerprint (64 hexadecimal characters) in the ignored `apps/mobile/.local/release-certificate.sha256`, or set `MISE_ANDROID_CERTIFICATE_FILE` to a private file containing it. The scripts check this fingerprint after key import, after each APK build and before a draft upload. Rewrapping the existing debug key (`androiddebugkey`) in PKCS#12 preserves its signer; Android still identifies it as a debug certificate. This is a private sideloading identity, not a Play Store signing key.
 
 Before publishing a release, Paul should keep an encrypted owner-controlled backup of both `mise-release.p12` and its Keychain password. A recovery copy belongs in the owner's encrypted backup/password-manager store, never this repository, GitHub release assets, CI secrets or a support ticket. To restore, put the keystore back at the documented path, restore the Keychain item for the current macOS user, and verify its certificate fingerprint before building. No backup restoration has been tested as part of this issue.
 
@@ -66,7 +68,7 @@ Device checked: Poco X7 (`24095PCADG`), Android 16 / API 36, HyperOS build `OS3.
 - The draft-release helper no longer accepts an APK path. It builds after validating the clean current `origin/main` checkout, verifies the fresh APK metadata and signature, rechecks the checkout, and passes the captured commit SHA as the release `--target`.
 - Running the helper from the unmerged MISE-71 branch refused before building or creating a draft, as required.
 - `git diff --check`: passed.
-- Clean Expo Android prebuild regenerated a release network policy that denies cleartext by default and permits it only for the configured `cortana` LAN hostname.
+- Clean Expo Android prebuild regenerated a release network policy that denies cleartext by default and permits it only for the configured `management-host` LAN hostname.
 - Gradle without local signing environment variables failed the release dry run with the intended signing-credentials error. The debug dry run passed. An ordinary Android `build` task remains a debug/test task and is not a release distribution artifact.
 - The local release script verifies the APK package, version, certificate fingerprint, and APK signature. Android release compilation and install/update passed on the Poco.
 

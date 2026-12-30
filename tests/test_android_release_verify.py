@@ -11,23 +11,29 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 @pytest.mark.parametrize(
-    "debuggable,entries,success,reason",
+    "debuggable,entries,success,reason,expected_fingerprint",
     [
-        (False, {"assets/index.android.bundle": b"bundle", "assets/app.config": b"config"}, True, ""),
-        (True, {"assets/index.android.bundle": b"bundle", "assets/app.config": b"config"}, False, "debuggable"),
-        (False, {"assets/app.config": b"config"}, False, "index.android.bundle"),
-        (False, {"assets/index.android.bundle": b"", "assets/app.config": b"config"}, False, "index.android.bundle"),
-        (False, {"assets/index.android.bundle": b"bundle"}, False, "app.config"),
+        (False, {"assets/index.android.bundle": b"bundle", "assets/app.config": b"config"}, True, "", "a" * 64),
+        (True, {"assets/index.android.bundle": b"bundle", "assets/app.config": b"config"}, False, "debuggable", "a" * 64),
+        (False, {"assets/app.config": b"config"}, False, "index.android.bundle", "a" * 64),
+        (False, {"assets/index.android.bundle": b"", "assets/app.config": b"config"}, False, "index.android.bundle", "a" * 64),
+        (False, {"assets/index.android.bundle": b"bundle"}, False, "app.config", "a" * 64),
+        (False, {"assets/index.android.bundle": b"bundle", "assets/app.config": b"config"}, False, "does not match", "b" * 64),
+        (False, {"assets/index.android.bundle": b"bundle", "assets/app.config": b"config"}, False, "64 hexadecimal", "invalid"),
+        (False, {"assets/index.android.bundle": b"bundle", "assets/app.config": b"config"}, False, "trusted signing fingerprint", None),
     ],
 )
-def test_release_verifier_rejects_development_or_incomplete_apks(tmp_path, debuggable, entries, success, reason):
+def test_release_verifier_rejects_development_or_incomplete_apks(tmp_path, debuggable, entries, success, reason, expected_fingerprint):
     mobile = tmp_path / "apps/mobile"
     scripts = mobile / "scripts"
     scripts.mkdir(parents=True)
     for name in ("android-release-verify.sh", "android-release-verify-assets.py"):
         shutil.copy(ROOT / "apps/mobile/scripts" / name, scripts / name)
     shutil.copy(ROOT / "apps/mobile/app.json", mobile / "app.json")
-    shutil.copy(ROOT / "apps/mobile/release-certificate.sha256", mobile / "release-certificate.sha256")
+    certificate = "a" * 64
+    (mobile / ".local").mkdir()
+    if expected_fingerprint is not None:
+        (mobile / ".local/release-certificate.sha256").write_text(expected_fingerprint)
     artifact = mobile / "android/app/build/outputs/apk/release/app-release.apk"
     artifact.parent.mkdir(parents=True)
     with zipfile.ZipFile(artifact, "w") as apk:
@@ -44,12 +50,11 @@ def test_release_verifier_rejects_development_or_incomplete_apks(tmp_path, debug
     aapt.write_text(f"#!/bin/sh\necho \"package: name='{package}' versionCode='{code}' versionName='{version}'\"\n" + ("echo application-debuggable\n" if debuggable else ""))
     aapt.chmod(0o755)
     signer = build_tools / "apksigner"
-    certificate = (mobile / "release-certificate.sha256").read_text().strip()
     signer.write_text(f"#!/bin/sh\necho 'Signer #1 certificate SHA-256 digest: {certificate}'\n")
     signer.chmod(0o755)
     result = subprocess.run(
         ["bash", str(scripts / "android-release-verify.sh")],
-        env={**os.environ, "ANDROID_HOME": str(tmp_path / "sdk")},
+        env={**os.environ, "ANDROID_HOME": str(tmp_path / "sdk"), "MISE_ANDROID_CERTIFICATE_FILE": str(mobile / ".local/release-certificate.sha256")},
         text=True, capture_output=True, check=False,
     )
     assert (result.returncode == 0) == success, result.stderr
@@ -75,13 +80,15 @@ def test_failed_build_removes_stale_release(tmp_path):
 
 
 @pytest.mark.parametrize("verify_status", [0, 47])
-def test_build_removes_new_apk_only_when_verification_fails(tmp_path, verify_status):
+@pytest.mark.parametrize("alternate_keystore", [False, True])
+def test_build_removes_new_apk_only_when_verification_fails(tmp_path, verify_status, alternate_keystore):
     mobile = tmp_path / "repo/apps/mobile"
     scripts = mobile / "scripts"
     scripts.mkdir(parents=True)
     shutil.copy(ROOT / "apps/mobile/scripts/android-release-build.sh", scripts)
     (mobile / ".env").write_text("EXPO_PUBLIC_MISE_API_ORIGIN=http://localhost:8000\n")
-    keystore = tmp_path / "home/Library/Application Support/Mise/Android/mise-release.p12"
+    keystore = (tmp_path / "custom/signing.p12" if alternate_keystore else
+                tmp_path / "home/Library/Application Support/Mise/Android/mise-release.p12")
     keystore.parent.mkdir(parents=True)
     keystore.write_text("synthetic keystore")
     bin_dir = tmp_path / "bin"
@@ -110,13 +117,17 @@ def test_build_removes_new_apk_only_when_verification_fails(tmp_path, verify_sta
     verifier.chmod(0o755)
     artifact = android / "app/build/outputs/apk/release/app-release.apk"
     marker = tmp_path / "verification-reached"
+    environment = {
+        **os.environ, "HOME": str(tmp_path / "home"), "ANDROID_HOME": str(tmp_path / "sdk"),
+        "PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}", "MISE_ANDROID_ABIS": "arm64-v8a",
+        "TEST_APK": str(artifact), "TEST_MARKER": str(marker), "VERIFY_STATUS": str(verify_status),
+    }
+    environment.pop("MISE_ANDROID_KEYSTORE_PATH", None)
+    if alternate_keystore:
+        environment["MISE_ANDROID_KEYSTORE_PATH"] = str(keystore)
     result = subprocess.run(
         ["bash", str(scripts / "android-release-build.sh")],
-        env={
-            **os.environ, "HOME": str(tmp_path / "home"), "ANDROID_HOME": str(tmp_path / "sdk"),
-            "PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}", "MISE_ANDROID_ABIS": "arm64-v8a",
-            "TEST_APK": str(artifact), "TEST_MARKER": str(marker), "VERIFY_STATUS": str(verify_status),
-        },
+        env=environment,
         text=True, capture_output=True, check=False,
     )
     assert result.returncode == verify_status, result.stderr

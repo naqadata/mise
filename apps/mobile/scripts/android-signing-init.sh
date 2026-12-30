@@ -13,11 +13,21 @@ fi
 
 SOURCE_KEYSTORE="$1"
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
+CERTIFICATE_FILE="${MISE_ANDROID_CERTIFICATE_FILE:-$SCRIPT_DIR/../.local/release-certificate.sha256}"
+if [[ ! -f "$CERTIFICATE_FILE" ]]; then
+  echo "Set MISE_ANDROID_CERTIFICATE_FILE or create apps/mobile/.local/release-certificate.sha256 with the trusted signing fingerprint." >&2
+  exit 1
+fi
+EXPECTED="$(tr -d '[:space:]' < "$CERTIFICATE_FILE" | tr '[:upper:]' '[:lower:]')"
+if [[ ! "$EXPECTED" =~ ^[0-9a-f]{64}$ ]]; then
+  echo "The trusted signing fingerprint must contain exactly 64 hexadecimal characters." >&2
+  exit 1
+fi
 SOURCE_ALIAS="androiddebugkey"
-KEY_ALIAS="mise-release"
-KEYCHAIN_SERVICE="com.naqadata.mise.android-release"
-KEYCHAIN_ACCOUNT="$(id -un)"
-KEYSTORE_PATH="$HOME/Library/Application Support/Mise/Android/mise-release.p12"
+KEY_ALIAS="${MISE_ANDROID_KEY_ALIAS:-mise-release}"
+KEYCHAIN_SERVICE="${MISE_ANDROID_KEYCHAIN_SERVICE:-com.naqadata.mise.android-release}"
+KEYCHAIN_ACCOUNT="${MISE_ANDROID_KEYCHAIN_ACCOUNT:-$(id -un)}"
+KEYSTORE_PATH="${MISE_ANDROID_KEYSTORE_PATH:-$HOME/Library/Application Support/Mise/Android/mise-release.p12}"
 
 if [[ -e "$KEYSTORE_PATH" ]]; then
   echo "Managed Android keystore already exists at the owner-local path; refusing to overwrite it." >&2
@@ -60,7 +70,6 @@ keytool -importkeystore -noprompt \
   -destalias "$KEY_ALIAS"
 chmod 600 "$KEYSTORE_PATH"
 
-EXPECTED="$(tr -d '[:space:]' < "$SCRIPT_DIR/../release-certificate.sha256")"
 ACTUAL="$(keytool -list -v -keystore "$KEYSTORE_PATH" -storepass "$KEYSTORE_PASSWORD" -alias "$KEY_ALIAS" | awk '/SHA256:/{gsub(":", "", $2); print tolower($2); exit}')"
 if [[ "$ACTUAL" != "$EXPECTED" ]]; then
   rm -f "$KEYSTORE_PATH"

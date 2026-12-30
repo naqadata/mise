@@ -71,6 +71,8 @@ jobs:
         run: python3 scripts/verify_deployment_ci.py --sha "$MISE_TARGET_SHA"
 
       - name: Deploy the verified revision
+        env:
+          MISE_DEPLOY_REMOTE: ${{ github.server_url }}/${{ github.repository }}
         run: python3 scripts/deploy.py deploy mise-production "$MISE_TARGET_SHA"
 
       - name: Remove temporary deployment credentials

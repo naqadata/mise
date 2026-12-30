@@ -22,7 +22,7 @@ def run_prepare(tmp_path: Path, **overrides: str) -> tuple[subprocess.CompletedP
         **os.environ,
         "RUNNER_TEMP": str(runner_temp),
         "GITHUB_ENV": str(github_env),
-        "MISE_DEPLOY_HOST": "cortana.lan",
+        "MISE_DEPLOY_HOST": "management-host.lan",
         "MISE_DEPLOY_USER": "mise-deploy",
         "MISE_DEPLOY_PORT": "2205",
         "MISE_DEPLOY_HOST_KEY": f"ssh-ed25519 {PUBLIC_KEY}",
@@ -43,7 +43,7 @@ def test_writes_ephemeral_pinned_ssh_config_and_private_key(tmp_path: Path) -> N
     known_hosts = config.parent / "known_hosts"
     assert config.read_text() == (
         "Host mise-production\n"
-        "  HostName cortana.lan\n"
+        "  HostName management-host.lan\n"
         "  User mise-deploy\n"
         "  Port 2205\n"
         f"  IdentityFile {key}\n"
@@ -67,7 +67,7 @@ def test_writes_ephemeral_pinned_ssh_config_and_private_key(tmp_path: Path) -> N
     ("name", "value"),
     [
         ("MISE_DEPLOY_HOST", "-oProxyCommand=evil"),
-        ("MISE_DEPLOY_HOST", "cortana.lan\nUser attacker"),
+        ("MISE_DEPLOY_HOST", "management-host.lan\nUser attacker"),
         ("MISE_DEPLOY_USER", "deploy\nProxyCommand=evil"),
         ("MISE_DEPLOY_PORT", "65536"),
         ("MISE_DEPLOY_HOST_KEY", "ssh-ed25519 not-base64"),

@@ -3,7 +3,7 @@ import { formatInlineQuantity, formatIngredient, formatTargetInput, hasScalableY
 import { projectRecipeMethod, recipeMethods, type RecipeWithMethods } from '@mise/core/recipe-projection';
 import { router, useLocalSearchParams } from 'expo-router';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Alert, Modal, Pressable, ScrollView, StyleSheet, Text, TextInput, View, type ScrollViewInstance } from 'react-native';
+import { Alert, Modal, Pressable, ScrollView, StyleSheet, Text, TextInput, useWindowDimensions, View, type ScrollViewInstance } from 'react-native';
 import { AppState, Page } from '../../components/AppState';
 import { type Recipe, type RecipeRecord, type RecipeStep } from '../../cookbook/cookbookApi';
 import { getRecipeWithOfflineFallback } from '../../cookbook/offlineCookbookRepository';
@@ -20,7 +20,12 @@ function initialServingText(recipe: Recipe): string {
 
 export default function SessionDestination() {
   const { id, targetServings: requestedTargetServings } = useLocalSearchParams<{ id: string; targetServings?: string }>();
+  return <SessionScreen key={JSON.stringify([id, requestedTargetServings])} id={id} requestedTargetServings={requestedTargetServings} />;
+}
+
+function SessionScreen({ id, requestedTargetServings }: { id: string; requestedTargetServings?: string }) {
   const { colors, displayMode, unitPreferences } = useSettings();
+  const { height: windowHeight } = useWindowDimensions();
   const { startTimer, timers } = useKitchenTimers();
   const [keepAwakeEnabled, setKeepAwakeEnabled] = useState(false);
   const [timerError, setTimerError] = useState('');
@@ -40,17 +45,21 @@ export default function SessionDestination() {
   const scrollRef = useRef<ScrollViewInstance>(null);
   const saveQueue = useRef<Promise<void>>(Promise.resolve());
   const storageReadableRef = useRef(false);
-  const stepOffsets = useRef<Record<string, number>>({});
-  const instructionTop = useRef(0);
-  const groupTops = useRef<Record<number, number>>({});
+  const [stepOffsets, setStepOffsets] = useState<Record<string, { groupIndex: number; local: number }>>({});
+  const [instructionTop, setInstructionTop] = useState(0);
+  const [groupTops, setGroupTops] = useState<Record<number, number>>({});
   const [currentScrollY, setCurrentScrollY] = useState(0);
+  const retryLoading = useCallback(() => {
+    storageReadableRef.current = false;
+    setLoading(true); setError(''); setRecord(null); setSession(null); setMethodState(null);
+    setStorageReadable(false); setStorageAvailable(true);
+    setRetry((value) => value + 1);
+  }, []);
 
   useEffect(() => {
     let active = true;
     const controller = new AbortController();
-    setLoading(true); setError(''); setRecord(null); setSession(null); setMethodState(null);
     storageReadableRef.current = false;
-    setStorageReadable(false); setStorageAvailable(true);
     void (async () => {
       try {
         const loaded = await getRecipeWithOfflineFallback(id, controller.signal);
@@ -121,8 +130,13 @@ export default function SessionDestination() {
   const scale = servingScale(servings, targetServings) || identityScale();
   const ingredientById = useMemo(() => new Map((recipe?.ingredientGroups || []).flatMap((group) => group.items.map((item) => [item.id, item] as const))), [recipe]);
   const currentStepIndex = Math.max(0, allSteps.findIndex((step) => step.id === session?.activeStepId));
-  const activeStepOffset = stepOffsets.current[session?.activeStepId || ''] || 0;
-  const currentStepOffscreen = Math.abs(currentScrollY - activeStepOffset) > 240;
+  const offsetForStep = (id: string) => {
+    const step = stepOffsets[id];
+    return step ? instructionTop + (groupTops[step.groupIndex] || 0) + step.local : undefined;
+  };
+  const activeStepOffset = offsetForStep(session?.activeStepId || '');
+  const currentStepOffscreen = activeStepOffset !== undefined &&
+    (activeStepOffset < currentScrollY + 100 || activeStepOffset > currentScrollY + windowHeight - 160);
   const runningTimerCount = timers.filter((timer) => timer.status === 'running').length;
 
   const persist = useCallback((nextSession: CookSession, nextMethodState: MethodState) => {
@@ -177,12 +191,12 @@ export default function SessionDestination() {
 
   const moveToStep = (step: RecipeStep) => {
     updateProgress({ activeStepId: step.id });
-    const y = stepOffsets.current[step.id];
+    const y = offsetForStep(step.id);
     if (typeof y === 'number') scrollRef.current?.scrollTo({ y: Math.max(0, y - 120), animated: true });
   };
 
   if (loading) return <Page title="Cooking session" description="Loading your saved cooking progress."><AppState kind="loading" title="Opening session" description="Reading the current recipe and device-local progress." /></Page>;
-  if (error || !record || !recipe || !session || !methodState) return <Page title="Session unavailable" description="The recipe could not be loaded for this cooking session."><AppState kind="error" title="Session unavailable" description={error || 'This recipe is unavailable.'} actionLabel="Try again" onAction={() => setRetry((value) => value + 1)} /><Pressable accessibilityRole="button" onPress={goBack}><Text style={{ color: colors.action, fontWeight: '700' }}>Back to sessions</Text></Pressable></Page>;
+  if (error || !record || !recipe || !session || !methodState) return <Page title="Session unavailable" description="The recipe could not be loaded for this cooking session."><AppState kind="error" title="Session unavailable" description={error || 'This recipe is unavailable.'} actionLabel="Try again" onAction={retryLoading} /><Pressable accessibilityRole="button" onPress={goBack}><Text style={{ color: colors.action, fontWeight: '700' }}>Back to sessions</Text></Pressable></Page>;
 
   const ingredientItems = recipe.ingredientGroups.flatMap((group) => group.items);
   const activeStep = allSteps[currentStepIndex];
@@ -204,12 +218,12 @@ export default function SessionDestination() {
   }>
     {keepAwake.error ? <AppState kind="disconnected" title="Screen wake control unavailable" description={keepAwake.error} /> : null}
     {timerError ? <AppState kind="error" title="Timer not started" description={timerError} /> : null}
-    {!storageReadable ? <AppState kind="error" title="Saved progress could not be read" description="Existing session or method progress is protected. No cooking changes will be written until device storage can be read again." actionLabel="Retry loading progress" onAction={() => setRetry((value) => value + 1)} /> : !storageAvailable && <AppState kind="error" title="Progress may not be saved" description="Device storage is unavailable. You can keep cooking in this view, but changes may be lost if it closes." actionLabel="Retry saving progress" onAction={() => persist(session, methodState)} />}
+    {!storageReadable ? <AppState kind="error" title="Saved progress could not be read" description="Existing session or method progress is protected. No cooking changes will be written until device storage can be read again." actionLabel="Retry loading progress" onAction={retryLoading} /> : !storageAvailable && <AppState kind="error" title="Progress may not be saved" description="Device storage is unavailable. You can keep cooking in this view, but changes may be lost if it closes." actionLabel="Retry saving progress" onAction={() => persist(session, methodState)} />}
     {methodNotice ? <AppState kind="empty" title="Cooking method updated" description={methodNotice} /> : null}
     {methods.length > 1 && <View style={styles.group}><Text accessibilityRole="header" style={[styles.heading, { color: colors.ink }]}>Cooking method</Text><View style={styles.choices}>{methods.map((method) => <Pressable key={method.id} accessibilityRole="radio" accessibilityState={{ checked: method.id === selectedMethodId }} onPress={() => selectMethod(method.id)} style={[styles.choice, { backgroundColor: method.id === selectedMethodId ? colors.action : colors.surface, borderColor: method.id === selectedMethodId ? colors.action : colors.divider }]}><Text style={{ color: method.id === selectedMethodId ? colors.onAction : colors.ink, fontWeight: '600' }}>{method.name}</Text></Pressable>)}</View></View>}
     {hasScalableYield(servings) && <View style={styles.group}><Text accessibilityRole="header" style={[styles.heading, { color: colors.ink }]}>Servings</Text><View style={styles.servings}><TextInput accessibilityLabel="Servings" keyboardType="decimal-pad" value={targetServings} onChangeText={(value) => updateProgress({ targetServings: value })} style={[styles.servingInput, { color: colors.ink, borderColor: colors.divider, backgroundColor: colors.surface }]} />{[0.5, 2, 3].map((factor) => <Pressable key={factor} accessibilityRole="button" accessibilityLabel={factor === 0.5 ? 'Scale servings by half' : `Scale servings by ${factor}`} onPress={() => { const value = multiplyTargetInput(targetServings, factor === 0.5 ? 1 : factor, factor === 0.5 ? 2 : 1); if (value) updateProgress({ targetServings: value }); }} style={[styles.smallButton, { borderColor: colors.divider }]}><Text style={{ color: colors.action, fontWeight: '700' }}>{factor === 0.5 ? '½×' : `${factor}×`}</Text></Pressable>)}</View><Text style={{ color: colors.muted }}>Scaling uses the shared recipe quantity rules. Measurement display: {displayMode}.</Text></View>}
     <View style={styles.group}><Text accessibilityRole="header" style={[styles.heading, { color: colors.ink }]}>Ingredients</Text>{recipe.ingredientGroups.map((group, groupIndex) => <View key={`ingredient-group-${groupIndex}`} style={styles.group}><Text style={[styles.groupTitle, { color: colors.ink }]}>{group.name || `Ingredients ${groupIndex + 1}`}</Text>{group.items.map((item: Ingredient) => <Text key={item.id} style={[styles.body, { color: colors.ink }]}>{formatIngredient(item, scale, displayMode, unitPreferences)}{item.preparation ? `, ${item.preparation}` : ''}{item.optional ? ' (optional)' : ''}</Text>)}</View>)}</View>
-    <View testID="instructions-section" style={styles.group} onLayout={(event) => { instructionTop.current = event.nativeEvent.layout.y; }}><Text accessibilityRole="header" style={[styles.heading, { color: colors.ink }]}>Instructions</Text>{(recipe.instructionGroups || []).map((group, groupIndex) => <View key={`group-${groupIndex}`} testID={`instruction-group-${groupIndex}`} style={styles.group} onLayout={(event) => { groupTops.current[groupIndex] = event.nativeEvent.layout.y; }}>{/* Step layout is local to this group. Keep the full content offset for ScrollView.scrollTo. */}<Text style={[styles.groupTitle, { color: colors.ink }]}>{group.name || `Method ${groupIndex + 1}`}</Text>{group.steps.map((step: RecipeStep, stepIndex: number) => <View key={step.id} testID={`cook-step-${step.id}`} onLayout={(event) => { stepOffsets.current[step.id] = instructionTop.current + (groupTops.current[groupIndex] || 0) + event.nativeEvent.layout.y; }}><Pressable accessibilityRole="button" accessibilityLabel={`Step ${stepIndex + 1}: ${step.text}`} accessibilityState={{ selected: step.id === session.activeStepId }} onPress={() => moveToStep(step)} style={[styles.step, { backgroundColor: step.id === session.activeStepId ? colors.surface : colors.page, borderColor: step.id === session.activeStepId ? colors.action : colors.divider }]}><View style={[styles.stepNumber, { backgroundColor: step.id === session.activeStepId ? colors.action : colors.divider }]}><Text style={{ color: step.id === session.activeStepId ? colors.onAction : colors.ink, fontWeight: '700' }}>{stepIndex + 1}</Text></View><View style={{ flex: 1, gap: 8 }}><Text style={[styles.body, { color: colors.ink }]}>{step.content?.length ? step.content.map((part) => part.kind === 'text' ? part.text : formatInlineQuantity(ingredientById.get(part.ingredientId), part, scale, displayMode, unitPreferences)).join('') : step.text}</Text>{step.duration?.display ? <Text style={{ color: colors.muted }}>Time: {step.duration.display}</Text> : null}{step.temperatures?.map((temperature, index) => <Text key={index} style={{ color: colors.muted }}>{temperature.display}</Text>)}{step.timerSuggestions?.map((suggestion) => <Text key={suggestion.id} style={{ color: colors.muted }}>Timer suggestion: {suggestion.label}</Text>)}</View></Pressable></View>)}</View>)}</View>
+    <View testID="instructions-section" style={styles.group} onLayout={(event) => { setInstructionTop(event.nativeEvent.layout.y); }}><Text accessibilityRole="header" style={[styles.heading, { color: colors.ink }]}>Instructions</Text>{(recipe.instructionGroups || []).map((group, groupIndex) => <View key={`group-${groupIndex}`} testID={`instruction-group-${groupIndex}`} style={styles.group} onLayout={(event) => { const top = event.nativeEvent.layout.y; setGroupTops((previous) => previous[groupIndex] === top ? previous : { ...previous, [groupIndex]: top }); }}>{/* Step layout is local to this group. Keep the full content offset for ScrollView.scrollTo. */}<Text style={[styles.groupTitle, { color: colors.ink }]}>{group.name || `Method ${groupIndex + 1}`}</Text>{group.steps.map((step: RecipeStep, stepIndex: number) => <View key={step.id} testID={`cook-step-${step.id}`} onLayout={(event) => { const local = event.nativeEvent.layout.y; setStepOffsets((previous) => previous[step.id]?.local === local && previous[step.id]?.groupIndex === groupIndex ? previous : { ...previous, [step.id]: { groupIndex, local } }); }}><Pressable accessibilityRole="button" accessibilityLabel={`Step ${stepIndex + 1}: ${step.text}`} accessibilityState={{ selected: step.id === session.activeStepId }} onPress={() => moveToStep(step)} style={[styles.step, { backgroundColor: step.id === session.activeStepId ? colors.surface : colors.page, borderColor: step.id === session.activeStepId ? colors.action : colors.divider }]}><View style={[styles.stepNumber, { backgroundColor: step.id === session.activeStepId ? colors.action : colors.divider }]}><Text style={{ color: step.id === session.activeStepId ? colors.onAction : colors.ink, fontWeight: '700' }}>{stepIndex + 1}</Text></View><View style={{ flex: 1, gap: 8 }}><Text style={[styles.body, { color: colors.ink }]}>{step.content?.length ? step.content.map((part) => part.kind === 'text' ? part.text : formatInlineQuantity(ingredientById.get(part.ingredientId), part, scale, displayMode, unitPreferences)).join('') : step.text}</Text>{step.duration?.display ? <Text style={{ color: colors.muted }}>Time: {step.duration.display}</Text> : null}{step.temperatures?.map((temperature, index) => <Text key={index} style={{ color: colors.muted }}>{temperature.display}</Text>)}{step.timerSuggestions?.map((suggestion) => <Text key={suggestion.id} style={{ color: colors.muted }}>Timer suggestion: {suggestion.label}</Text>)}</View></Pressable></View>)}</View>)}</View>
     {recipe.equipment?.length ? <View style={styles.group}><Text accessibilityRole="header" style={[styles.heading, { color: colors.ink }]}>Equipment</Text>{recipe.equipment.map((item, index) => <Text key={`${item}-${index}`} style={[styles.body, { color: colors.ink }]}>• {item}</Text>)}</View> : null}
     {recipe.notes?.length ? <View style={styles.group}><Text accessibilityRole="header" style={[styles.heading, { color: colors.ink }]}>Notes</Text>{recipe.notes.map((note, index) => <Text key={index} style={[styles.body, { color: colors.ink }]}>{note.text}</Text>)}</View> : null}
     <Pressable accessibilityRole="button" onPress={() => Alert.alert('Start this recipe over?', 'This resets this recipe’s checklist, servings, and progress for every method. Global timers are not changed.', [{ text: 'Cancel', style: 'cancel' }, { text: 'Start over', style: 'destructive', onPress: () => {

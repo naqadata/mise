@@ -43,11 +43,12 @@ it('starts a native cook session, saves step and checklist progress, and scrolls
     'cook-ingredients-control', 'cook-previous-control', 'cook-step-counter', 'cook-next-control', 'cook-timers-control',
   ]);
   expect(view.getByRole('button', { name: 'Previous step' }).props.accessibilityState.disabled).toBe(true);
-  await fireEvent(view.getByTestId('instructions-section'), 'layout', { nativeEvent: { layout: { x: 0, y: 920, width: 360, height: 800 } } });
+  // Child layout may arrive before the containing group and section measurements.
+  await fireEvent(view.getByTestId('cook-step-simmer'), 'layout', { nativeEvent: { layout: { x: 0, y: 280, width: 340, height: 90 } } });
   for (const group of view.getAllByTestId(/^instruction-group-/)) {
     await fireEvent(group, 'layout', { nativeEvent: { layout: { x: 0, y: 340, width: 360, height: 400 } } });
   }
-  await fireEvent(view.getByTestId('cook-step-simmer'), 'layout', { nativeEvent: { layout: { x: 0, y: 280, width: 340, height: 90 } } });
+  await fireEvent(view.getByTestId('instructions-section'), 'layout', { nativeEvent: { layout: { x: 0, y: 920, width: 360, height: 800 } } });
   await fireEvent.press(view.getByRole('button', { name: 'Next step' }));
   await view.findByText('2 / 2');
   expect(scrollTo).toHaveBeenCalledWith({ y: 1420, animated: true });

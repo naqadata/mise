@@ -57,5 +57,6 @@ def test_deploy_verifies_ci_before_target_checkout_and_keeps_serialized_producti
     assert "inputs.sha" in deploy["env"]["MISE_TARGET_SHA"]
     assert steps.index(verification) < steps.index(target_checkout)
     deployment = next(step for step in steps if step["name"] == "Deploy the verified revision")
+    assert deployment["env"]["MISE_DEPLOY_REMOTE"] == "${{ github.server_url }}/${{ github.repository }}"
     assert '"$MISE_TARGET_SHA"' in deployment["run"]
     assert steps.index(target_checkout) < steps.index(recheck) < steps.index(deployment)

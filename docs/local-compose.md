@@ -27,4 +27,4 @@ The default bind address is `127.0.0.1`. For a trusted LAN, select a specific pr
 
 A reverse proxy, if selected later, must terminate TLS, preserve Host and Origin, and remain behind the LAN-only route. The proxy must not accept untrusted forwarded-host headers or bypass the Host/Origin checks. HTTPS is required if the product later enables installable PWA features; this diagnostic scaffold does not configure that.
 
-For each intended IPv4 and IPv6 client path, inspect `docker compose port api 8000` and the host's listening sockets, then verify `/api/health` from an allowed client and confirm a disallowed Host/Origin is rejected. The actual Malcolm paths, LAN segment, firewall, IPv6 listener, and proxy/TLS choices must be confirmed with Paul before any host changes.
+For each intended IPv4 and IPv6 client path, inspect `docker compose port api 8000` and the host's listening sockets, then verify `/api/health` from an allowed client and confirm a disallowed Host/Origin is rejected. The actual backup host paths, LAN segment, firewall, IPv6 listener, and proxy/TLS choices must be confirmed with Paul before any host changes.

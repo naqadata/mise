@@ -1,8 +1,11 @@
 # Automated private deployment
 
-Run deployment commands from a clean Mise checkout on Dax. Pass the SSH host
+Run deployment commands from a clean Mise checkout on the management workstation. Pass the SSH host
 alias directly or set `MISE_DEPLOY_HOST` in the local shell. The host must
-already be configured in SSH, and the existing personal Git remote is used.
+already be configured in SSH, and the configured Git remote is used.
+Set `MISE_DEPLOY_REMOTE` in the operator's local shell to the exact trusted
+`origin` URL before deploying. The client rejects a missing or mismatched
+value before fetching. Keep this operator setting out of tracked files.
 The remote keeps its host-local `/opt/mise/private.env`, secrets, SQLite database, recipe assets
 and snapshots outside every release archive.
 
@@ -24,14 +27,14 @@ operator scripts needed for this release.
 
 ## Host setup and release layout
 
-The client requires the personal `naqadata/mise` origin, clean Git status,
+The client requires an explicitly configured trusted origin, clean Git status,
 working SSH access and the guest deployment privileges needed to write under
 `/opt/mise` and use Docker. The GitHub runner uses the dedicated `mise-deploy`
 guest account. Its `authorized_keys` entry uses OpenSSH's `restrict` option,
 which disables forwarding and interactive terminal access. The account has a
 guest-local sudoers entry allowing `/bin/sh` as root, which is root-equivalent
-inside `mise-prod`; the accepted MISE-50 risk is limited to this guest and does
-not grant access to Cortana, Malcolm or other guests. Keep Paul's existing
+inside the deployment guest; the accepted MISE-50 risk is limited to this guest and does
+not grant access to the management host, the backup host or other guests. Keep the existing
 operator account and key intact. If deployment SSH or strict host-key
 verification is unavailable, deployment stops before changing the
 installation.
@@ -92,7 +95,7 @@ merged change and the current main revision before preparing credentials.
 Manual dispatch is available from the Deploy workflow on `main`. Supply a full
 commit SHA; Deploy verifies successful trusted pull request CI for the merged change and confirms it remains the current `main` tip. It does not
 rerun CI. Automatic and manual deployment runs share one non-cancelling
-concurrency group. The guest deployment lock also protects Dax's manual deploy,
+concurrency group. The guest deployment lock also protects the management workstation's manual deploy,
 rollback and address-refresh operations.
 
 The job requires repository variables `MISE_47_RECOVERY_ACCEPTED=true` and
@@ -113,13 +116,13 @@ deployments are intended to run unattended. Define these environment variables:
 
 | Variable | Value |
 | --- | --- |
-| `MISE_DEPLOY_HOST` | `mise-prod.mshome.net`, resolved by Hyper-V Default Switch DNS from the existing runner. This tracks the guest across Default Switch IP changes and requires no extra SSH port forward. |
-| `MISE_DEPLOY_USER` | Dedicated `mise-deploy` guest account. Its restricted SSH key has no forwarding or TTY; its `/bin/sh` sudo rule is root-equivalent only inside `mise-prod`. |
+| `MISE_DEPLOY_HOST` | The operator-configured guest hostname or SSH endpoint, reachable only from the trusted runner. |
+| `MISE_DEPLOY_USER` | Dedicated `mise-deploy` guest account. Its restricted SSH key has no forwarding or TTY; its `/bin/sh` sudo rule is root-equivalent only inside the deployment guest. |
 | `MISE_DEPLOY_PORT` | SSH port at that endpoint; defaults to `22`. |
 | `MISE_DEPLOY_HOST_KEY` | Pinned host public key as `algorithm base64-key`, for example `ssh-ed25519 AAAA…`; obtain it from the guest console and verify the fingerprint. |
 
 Store the dedicated private identity as Environment secret
-`MISE_DEPLOY_SSH_KEY`. Do not reuse Paul's Dax operator key. The job writes the
+`MISE_DEPLOY_SSH_KEY`. Do not reuse the operator workstation key. The job writes the
 key, strict `known_hosts` entry and SSH config under the runner's temporary
 directory with restrictive permissions. It disables agent forwarding and
 rejects unknown or changed host keys. No key or production host configuration
@@ -141,20 +144,20 @@ cancel any deployment job already waiting in the GitHub Actions queue. An
 active deployment is allowed to finish because the deployment lock and
 non-cancelling concurrency protect its health check and rollback path. For an
 incident, leave automation disabled, inspect the failed GitHub Actions job and
-run `just prod-status mise-prod` from Dax. Use `just prod-rollback mise-prod`
+run `just prod-status cookbook-host` from the management workstation. Use `just prod-rollback cookbook-host`
 for a compatible prior image. The guarded release operator preserves snapshots
 and refuses an incompatible schema rollback; for incompatible database changes,
 use the verified snapshot procedure in [backup and restore](backup-restore.md).
 After the cause is corrected, verify the running SHA, API health and importer
-status from Dax before re-enabling the workflow.
+status from the management workstation before re-enabling the workflow.
 
-Manual Dax commands remain available and do not depend on GitHub deployment
+Manual workstation commands remain available and do not depend on GitHub deployment
 secrets:
 
 ```sh
-just prod-deploy mise-prod REVIEWED_COMMIT_SHA
-just prod-status mise-prod
-just prod-rollback mise-prod
+just prod-deploy cookbook-host REVIEWED_COMMIT_SHA
+just prod-status cookbook-host
+just prod-rollback cookbook-host
 ```
 
 ## Production command names

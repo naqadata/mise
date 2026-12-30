@@ -140,6 +140,19 @@ export default function LibraryScreen() {
 
   const favoriteIds = useMemo(() => favorites.favoriteIds, [favoriteIdsKey]);
   const activeFilterCount = Number(Boolean(category)) + Number(Boolean(tag)) + Number(Boolean(maxMinutes)) + Number(section === 'all' && favoritesOnly);
+  const searchIdentity = JSON.stringify([category, debouncedQuery, favoriteIdsKey, favorites.loadError, favorites.ready, favoritesOnly, maxMinutes, retryCount, section, sort, tag]);
+  const [previousSearch, setPreviousSearch] = useState({ identity: searchIdentity, returnRefresh });
+  if (previousSearch.identity !== searchIdentity || previousSearch.returnRefresh !== returnRefresh) {
+    const changedFilters = previousSearch.identity !== searchIdentity;
+    setPreviousSearch({ identity: searchIdentity, returnRefresh });
+    setLoading(!(section === 'favorites' && favorites.loadError));
+    setLoadingMore(false);
+    setError('');
+    if (changedFilters || section === 'favorites' && (!favorites.ready || favorites.loadError)) {
+      setRecipes([]);
+      setResult(null);
+    }
+  }
   useEffect(() => {
     const generation = ++searchGeneration.current;
     pageRequest.current?.abort();
@@ -149,29 +162,15 @@ export default function LibraryScreen() {
     if (refreshAllLoadedPages) consumedReturnRefresh.current = returnRefresh;
     const pagesToRefresh = refreshAllLoadedPages ? Math.max(1, Math.ceil(loadedCount.current / PAGE_SIZE)) : 1;
     if (section === 'favorites' && !favorites.ready) {
-      setLoading(true);
-      setLoadingMore(false);
-      setRecipes([]);
-      setResult(null);
       return () => { controller.abort(); };
     }
     if (section === 'favorites' && favorites.loadError) {
-      setLoading(false);
-      setLoadingMore(false);
-      setRecipes([]);
-      setResult(null);
-      setError('');
       return () => { controller.abort(); };
     }
     let active = true;
     const inFavorites = section === 'favorites';
-    setLoading(true);
-    setLoadingMore(false);
-    setError('');
     if (!refreshAllLoadedPages) {
       loadedCount.current = 0;
-      setRecipes([]);
-      setResult(null);
     }
     void (async () => {
       try {

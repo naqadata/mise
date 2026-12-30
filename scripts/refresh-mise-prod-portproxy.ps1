@@ -3,13 +3,13 @@ param(
     [Parameter(Mandatory)] [ipaddress] $LanAddress,
     [Parameter(Mandatory)] [string] $LanInterface,
     [Parameter(Mandatory)] [string] $TrustedLan,
+    [Parameter(Mandatory)] [ValidatePattern('^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$')] [string] $VmName,
     [string] $GuestSwitchInterface = "vEthernet (Default Switch)",
     [string] $StateFile = (Join-Path $env:ProgramData "Mise\mise-prod-listener.json"),
     [int] $HostPort = 8080,
     [int] $GuestPort = 8080
 )
 $ErrorActionPreference = "Stop"
-$vmName = "mise-prod"
 $switchName = "Default Switch"
 if ($LanAddress.AddressFamily -ne [System.Net.Sockets.AddressFamily]::InterNetwork -or
     $HostPort -lt 1 -or $HostPort -gt 65535 -or $GuestPort -lt 1 -or $GuestPort -gt 65535) {

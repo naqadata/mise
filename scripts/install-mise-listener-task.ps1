@@ -3,6 +3,7 @@ param(
     [Parameter(Mandatory)] [ipaddress] $LanAddress,
     [Parameter(Mandatory)] [string] $LanInterface,
     [Parameter(Mandatory)] [string] $TrustedLan,
+    [Parameter(Mandatory)] [ValidatePattern('^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$')] [string] $VmName,
     [string] $GuestSwitchInterface = "vEthernet (Default Switch)"
 )
 $ErrorActionPreference = "Stop"
@@ -17,7 +18,7 @@ if (-not (Test-Path -LiteralPath $source -PathType Leaf)) { throw "Listener refr
 $installed = Join-Path $root "refresh-mise-prod-portproxy.ps1"
 Copy-Item -LiteralPath $source -Destination "$installed.new" -Force
 Move-Item -LiteralPath "$installed.new" -Destination $installed -Force
-$arguments = "-NoProfile -NonInteractive -ExecutionPolicy Bypass -File `"$installed`" -LanAddress $($LanAddress.ToString()) -LanInterface `"$LanInterface`" -TrustedLan $TrustedLan -GuestSwitchInterface `"$GuestSwitchInterface`" -StateFile `"$(Join-Path $root 'mise-prod-listener.json')`""
+$arguments = "-NoProfile -NonInteractive -ExecutionPolicy Bypass -File `"$installed`" -LanAddress $($LanAddress.ToString()) -LanInterface `"$LanInterface`" -TrustedLan $TrustedLan -VmName `"$VmName`" -GuestSwitchInterface `"$GuestSwitchInterface`" -StateFile `"$(Join-Path $root 'mise-prod-listener.json')`""
 $action = New-ScheduledTaskAction -Execute "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe" -Argument $arguments
 $startup = New-ScheduledTaskTrigger -AtStartup -RandomDelay (New-TimeSpan -Minutes 1)
 $repeat = New-ScheduledTaskTrigger -Once -At (Get-Date).AddMinutes(2) `

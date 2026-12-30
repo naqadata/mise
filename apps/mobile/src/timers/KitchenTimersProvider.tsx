@@ -1,6 +1,7 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { createKitchenTimer, finishExpiredTimers, KITCHEN_TIMER_STORAGE_KEY, MAX_KITCHEN_TIMERS, parseStoredTimers, timerRemainingMs, validateTimerDraft, type KitchenTimer, type TimerDraft } from '@mise/core/kitchen-timers';
 import * as Notifications from 'expo-notifications';
+import { AndroidImportance } from 'expo-notifications';
 import { AppState, Platform } from 'react-native';
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type PropsWithChildren } from 'react';
 
@@ -32,21 +33,20 @@ Notifications.setNotificationHandler({
 export function KitchenTimersProvider({ children }: PropsWithChildren) {
   const [timers, setTimers] = useState<KitchenTimer[]>([]);
   const timersRef = useRef(timers);
-  timersRef.current = timers;
-  const [now, setNow] = useState(Date.now());
+  const [now, setNow] = useState(Date.now);
   const [ready, setReady] = useState(false);
   const [storageReadable, setStorageReadable] = useState(false);
   const storageReadableRef = useRef(false);
+  const loadEpoch = useRef(0);
   const [storageAvailable, setStorageAvailable] = useState(true);
   const [storageError, setStorageError] = useState('');
   const [alarmError, setAlarmError] = useState('');
   const [capabilities, setCapabilities] = useState<AlarmCapabilities>({ notificationsGranted: false, exactAlarmsGranted: false, channelEnabled: false, channelSoundEnabled: false, channelVibrationEnabled: false, checked: false });
   const capabilitiesRef = useRef(capabilities);
-  capabilitiesRef.current = capabilities;
   const [loadGeneration, setLoadGeneration] = useState(0);
   const writeQueue = useRef<Promise<void>>(Promise.resolve());
   const alarmQueue = useRef<Promise<void>>(Promise.resolve());
-  const writerId = useRef(timerId()).current;
+  const [writerId] = useState(timerId);
 
   const refreshCapabilities = useCallback(async () => {
     try {
@@ -56,7 +56,7 @@ export function KitchenTimersProvider({ children }: PropsWithChildren) {
       const next = {
         notificationsGranted: notificationStatus.granted,
         exactAlarmsGranted: exactStatus.granted,
-        channelEnabled: Platform.OS !== 'android' || !!channel && channel.importance > Notifications.AndroidImportance.NONE,
+        channelEnabled: Platform.OS !== 'android' || !!channel && channel.importance > AndroidImportance.NONE,
         channelSoundEnabled: Platform.OS !== 'android' || !!channel && channel.sound !== null,
         channelVibrationEnabled: Platform.OS !== 'android' || !!channel && channel.enableVibrate,
         checked: true,
@@ -73,14 +73,16 @@ export function KitchenTimersProvider({ children }: PropsWithChildren) {
   }, []);
 
   const reconcileAlarms = useCallback((nextTimers: KitchenTimer[], access = capabilitiesRef.current) => {
+    const epoch = loadEpoch.current;
+    const current = () => storageReadableRef.current && loadEpoch.current === epoch;
     const operation = alarmQueue.current.catch(() => undefined).then(async () => {
       try {
         // A foreground event or permission refresh can race with initial loading or
         // a failed retry. Until timer storage is readable, the in-memory empty list
         // is not authoritative and must never cancel OS-owned schedules.
-        if (!storageReadableRef.current) return;
+        if (!current()) return;
         const scheduled = await Notifications.getAllScheduledNotificationsAsync();
-        if (!storageReadableRef.current) return;
+        if (!current()) return;
         const owned = scheduled.filter(item => typeof item.content.data?.miseTimerId === 'string');
         const canNotify = access.notificationsGranted && access.channelEnabled;
         const desiredRunning = new Map(nextTimers
@@ -88,6 +90,7 @@ export function KitchenTimersProvider({ children }: PropsWithChildren) {
           .map(timer => [timer.id, timer]));
         const keep = new Set<string>();
         for (const request of owned) {
+          if (!current()) return;
           const id = request.content.data?.miseTimerId;
           const scheduledEnd = request.content.data?.miseTimerEndAt;
           const running = typeof id === 'string' ? desiredRunning.get(id) : undefined;
@@ -103,6 +106,7 @@ export function KitchenTimersProvider({ children }: PropsWithChildren) {
         }
         const scheduledIds = new Set(owned.filter(item => keep.has(item.identifier)).map(item => item.content.data?.miseTimerId).filter((id): id is string => typeof id === 'string'));
         for (const timer of desiredRunning.values()) {
+          if (!current()) return;
           if (scheduledIds.has(timer.id)) continue;
           await Notifications.scheduleNotificationAsync({
             content: {
@@ -158,16 +162,18 @@ export function KitchenTimersProvider({ children }: PropsWithChildren) {
 
   useEffect(() => {
     let active = true;
-    setReady(false);
-    setStorageReadable(false);
     storageReadableRef.current = false;
-    setStorageError('');
     void (async () => {
       let nextCapabilities = capabilitiesRef.current;
       try {
+        // A retry must read after every write already accepted by the queue.
+        // Otherwise a delayed read can restore an older snapshot over that write.
+        await writeQueue.current;
+        await alarmQueue.current;
+        if (!active) return;
         await Notifications.setNotificationChannelAsync(TIMER_CHANNEL_ID, {
           name: 'Cooking timers',
-          importance: Notifications.AndroidImportance.MAX,
+          importance: AndroidImportance.MAX,
           vibrationPattern: [0, 250, 150, 250],
           enableVibrate: true,
         });
@@ -252,7 +258,7 @@ export function KitchenTimersProvider({ children }: PropsWithChildren) {
   const enableAlarmAccess = useCallback(async () => {
     try {
       await Notifications.setNotificationChannelAsync(TIMER_CHANNEL_ID, {
-        name: 'Cooking timers', importance: Notifications.AndroidImportance.MAX,
+        name: 'Cooking timers', importance: AndroidImportance.MAX,
         vibrationPattern: [0, 250, 150, 250], enableVibrate: true,
       });
       let notificationStatus = await Notifications.getPermissionsAsync();
@@ -300,7 +306,14 @@ export function KitchenTimersProvider({ children }: PropsWithChildren) {
 
   const value = useMemo<TimerContextValue>(() => ({
     timers, now, ready, storageReadable, storageAvailable, storageError, alarmError, capabilities,
-    retryLoad: () => setLoadGeneration(value => value + 1), enableAlarmAccess,
+    retryLoad: () => {
+      loadEpoch.current += 1;
+      storageReadableRef.current = false;
+      setReady(false);
+      setStorageReadable(false);
+      setStorageError('');
+      setLoadGeneration(value => value + 1);
+    }, enableAlarmAccess,
     startTimer, updateTimer, removeTimer,
   }), [timers, now, ready, storageReadable, storageAvailable, storageError, alarmError, capabilities, enableAlarmAccess, startTimer, updateTimer, removeTimer]);
 

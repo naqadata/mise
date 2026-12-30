@@ -1,6 +1,6 @@
 # Outbound-only home importer
 
-This local implementation is not a deployment. Live Site provisioning, credential creation, network changes and actual Malcolm deployment need explicit owner approval. The existing private Site and machine authentication boundary remain separate from the outbound importer.
+This local implementation is not a deployment. Live Site provisioning, credential creation, network changes and deployment to the target host need explicit owner approval. The existing private Site and machine authentication boundary remain separate from the outbound importer.
 
 The importer connects only to the configured HTTPS origin using system-trusted TLS, rejects redirects and does not use proxy environment variables. It sends the platform SIWC token and the independent importer token through their dedicated headers. It bounds and strictly parses relay responses, validates every envelope and digest locally, and never fetches recipe URLs or executes recipe content. A digest verifies consistency, not authenticity against a compromised relay.
 
