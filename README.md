@@ -1,12 +1,14 @@
 # Mise
 
-Personal, LAN-first cookbook workspace. This repository starts with a small React/Vite frontend and FastAPI health service. It contains no production deployment configuration or live recipe data.
+Mise is a personal, single-user cookbook for a trusted local network. It combines a React web interface and FastAPI service with a SQLite database, plus an Android client for cooking and offline access. It is a self-hosted project, not a public cookbook or public API hosting service. There is no multi-user authentication boundary for exposing the cookbook to the internet.
 
-## Prerequisites
+## Requirements
 
-Install [Mise](https://mise.jdx.dev/) and [Just](https://just.systems/). Tool versions are pinned in `.mise.toml`.
+Install [mise](https://mise.jdx.dev/) and [just](https://just.systems/); `.mise.toml` pins Node, pnpm, Python and Just. Docker with Compose is needed for the isolated container workflow. Android development additionally needs Android Studio, its SDK and platform tools. No prebuilt or signed APK is needed to work on the web or API.
 
-## Bootstrap and run
+## Develop and test
+
+From a clean checkout:
 
 ```sh
 just bootstrap
@@ -15,10 +17,24 @@ just api
 just web
 ```
 
-The API listens on `127.0.0.1:8000`; its health route is `http://127.0.0.1:8000/api/health`. Vite listens on `127.0.0.1:5173`.
+The API listens on `127.0.0.1:8000` (health: `/api/health`) and Vite on `127.0.0.1:5173`. Run `just test`, `just lint`, `just typecheck`, `just mobile-typecheck`, `just mobile-test`, and `just build` for local checks. [Developer commands](docs/developer-commands.md) lists the complete CI checks and other commands.
 
-Run `just` for the five everyday Android and setup commands. Use `just apk` to build the signed release, `just apk-install` to install an existing release, `just apk-deploy` to build and install, and `just devices` to list devices. See [developer commands](docs/developer-commands.md) for validation and [local Compose](docs/local-compose.md) for isolated container configuration and LAN boundaries.
+For an isolated container build and smoke test, run `just compose-smoke` followed by `just compose-down`. It creates ignored local configuration and uses loopback by default. See [local Compose](docs/local-compose.md) for setup and network boundaries.
 
-## Research references
+## Private deployment
 
-Sanitized M0 schema and excerpt fixtures are retained under `research/m0/` and `contracts/`. They are reference material, not a production validator or complete recipes. See [M0 provenance and boundary](research/m0/README.md). No credentials, production database, or live recipe data belong in this checkout.
+Deployment is a manual operator action, separate from CI. Set up your own host, storage, firewall, trusted SSH alias and ignored operator configuration; do not expose the service to the public internet. See [production bootstrap](docs/production-bootstrap.md) and [manual deployment](docs/private-deployment-automation.md). Backups and restore need their own preparation and verification: see [backup and restore](docs/backup-restore.md).
+
+## Android
+
+For a development build, configure the API origin in an ignored `apps/mobile/.env` and follow [Android development](docs/android-development.md). For a standalone signed release, configure local signing and run `just apk`; `just apk-install` installs a previously built release. The provided release signing workflow is macOS-specific and assumes an existing signing identity; see [release signing](docs/mise-71-android-release-and-acceptance.md). Android updates require the same signing identity. Keep keys and passwords outside the repository. The configured API origin is embedded in the app and is not a place for secrets.
+
+## Optional recipe submission
+
+The optional authenticated ChatGPT integration is a separate relay and home importer, with its own hosting, authentication and operator configuration. It is not required for the cookbook or Android development, and does not expose the home cookbook for retrieval. See [plugin workflow](docs/plugin-workflow.md) and [home importer](docs/home-importer.md). Provisioning external services is a separate operator decision.
+
+## Project boundaries
+
+This is a personal project; see [CONTRIBUTING](CONTRIBUTING.md) for the contribution policy. Research references in `research/` and `contracts/` are synthetic or sanitized, not complete recipes; see [provenance](research/m0/README.md). Do not commit private recipes, databases, credentials, signing keys or deployment-specific settings.
+
+Project code is available under the [MIT license](LICENSE). Third-party components and assets retain their own licenses, including the Expo notice in `apps/mobile/LICENSE` and font notices in `apps/web/public/assets/licenses/`.
