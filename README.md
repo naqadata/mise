@@ -1,6 +1,6 @@
 # Mise
 
-Mise is a personal, single-user cookbook for a trusted local network. It combines a React web interface and FastAPI service with a SQLite database, plus an Android client for cooking and offline access. It is a self-hosted project, not a public cookbook or public API hosting service. There is no multi-user authentication boundary for exposing the cookbook to the internet.
+Mise (pronounced **meez**, rhyming with *please*) is a personal, single-user cookbook for a trusted local network. The name comes from the French culinary term *mise en place* (“everything in its place”), the practice of preparing and organizing ingredients and equipment before cooking. It combines a React web interface and FastAPI service with a SQLite database, plus an Android client for cooking and offline access. It is a self-hosted project, not a public cookbook or public API hosting service. There is no multi-user authentication boundary for exposing the cookbook to the internet.
 
 ## Requirements
 
