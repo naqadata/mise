@@ -35,6 +35,6 @@ The optional authenticated ChatGPT integration is a separate relay and home impo
 
 ## Project boundaries
 
-This is a personal project; see [CONTRIBUTING](CONTRIBUTING.md) for the contribution policy. Research references in `research/` and `contracts/` are synthetic or sanitized, not complete recipes; see [provenance](research/m0/README.md). Do not commit private recipes, databases, credentials, signing keys or deployment-specific settings.
+This is a personal project; see [CONTRIBUTING](CONTRIBUTING.md) for the contribution policy. Research references in `research/` and `contracts/` include synthetic fixtures, not complete recipes; see [provenance](research/m0/README.md). Do not commit private recipes, databases, credentials, signing keys or deployment-specific settings.
 
 Project code is available under the [MIT license](LICENSE). Third-party components and assets retain their own licenses, including the Expo notice in `apps/mobile/LICENSE` and font notices in `apps/web/public/assets/licenses/`.
