@@ -12,12 +12,13 @@ from scripts import deploy
 
 
 def test_default_revision_fetches_main_only_after_remote_and_clean_tree_checks(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("MISE_DEPLOY_REMOTE", "git@example.test:owner/mise.git")
     calls: list[list[str]] = []
 
     def fake_run(args: list[str], *, capture: bool = False) -> str:
         calls.append(args)
         if args[:3] == ["git", "remote", "get-url"]:
-            return "git@github-naqadata:naqadata/mise.git"
+            return "git@example.test:owner/mise.git"
         if args[:2] == ["git", "status"]:
             return ""
         if args[:3] == ["git", "rev-parse", "--verify"]:
@@ -30,11 +31,12 @@ def test_default_revision_fetches_main_only_after_remote_and_clean_tree_checks(m
 
 
 def test_dirty_checkout_stops_before_fetch(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("MISE_DEPLOY_REMOTE", "git@example.test:owner/mise.git")
     calls: list[list[str]] = []
 
     def fake_run(args: list[str], *, capture: bool = False) -> str:
         calls.append(args)
-        return "git@github-naqadata:naqadata/mise.git" if args[:3] == ["git", "remote", "get-url"] else " M README.md"
+        return "git@example.test:owner/mise.git" if args[:3] == ["git", "remote", "get-url"] else " M README.md"
 
     monkeypatch.setattr(deploy, "run", fake_run)
     with pytest.raises(deploy.DeployError, match="working tree is not clean"):
@@ -43,16 +45,27 @@ def test_dirty_checkout_stops_before_fetch(monkeypatch: pytest.MonkeyPatch) -> N
 
 
 def test_explicit_revision_rejects_option_injection_before_git_fetch(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("MISE_DEPLOY_REMOTE", "git@example.test:owner/mise.git")
     calls: list[list[str]] = []
 
     def fake_run(args: list[str], *, capture: bool = False) -> str:
         calls.append(args)
-        return "git@github-naqadata:naqadata/mise.git" if args[:3] == ["git", "remote", "get-url"] else ""
+        return "git@example.test:owner/mise.git" if args[:3] == ["git", "remote", "get-url"] else ""
 
     monkeypatch.setattr(deploy, "run", fake_run)
     with pytest.raises(deploy.DeployError, match="Git tag, branch, or commit"):
         deploy.revision("--upload-pack=malicious")
     assert len(calls) == 2
+
+
+def test_revision_requires_matching_explicit_remote(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("MISE_DEPLOY_REMOTE", raising=False)
+    with pytest.raises(deploy.DeployError, match="set MISE_DEPLOY_REMOTE"):
+        deploy.revision(None)
+    monkeypatch.setenv("MISE_DEPLOY_REMOTE", "git@example.test:owner/mise.git")
+    monkeypatch.setattr(deploy, "run", lambda *_args, **_kwargs: "git@example.test:other/mise.git")
+    with pytest.raises(deploy.DeployError, match="does not match"):
+        deploy.revision(None)
 
 
 def test_host_alias_rejects_shell_metacharacters() -> None:

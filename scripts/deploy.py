@@ -11,9 +11,6 @@ import sys
 import tempfile
 from pathlib import Path
 
-EXPECTED_REMOTE = re.compile(
-    r"^(?:git@github-naqadata:|git@github\.com:|https://github\.com/)naqadata/mise(?:\.git)?$"
-)
 SHA = re.compile(r"^[0-9a-f]{40,64}$")
 HOST = re.compile(r"^[A-Za-z0-9_.-]+$")
 RELEASE_PATHS = (
@@ -56,9 +53,12 @@ def run(args: list[str], *, capture: bool = False) -> str:
 
 
 def revision(explicit: str | None) -> str:
+    expected_remote = os.environ.get("MISE_DEPLOY_REMOTE", "")
+    if not expected_remote or expected_remote != expected_remote.strip() or "\n" in expected_remote:
+        raise DeployError("set MISE_DEPLOY_REMOTE to the exact trusted origin URL")
     remote = run(["git", "remote", "get-url", "origin"], capture=True)
-    if not EXPECTED_REMOTE.fullmatch(remote):
-        raise DeployError("origin must be the personal naqadata/mise GitHub repository")
+    if remote != expected_remote:
+        raise DeployError("origin does not match the trusted MISE_DEPLOY_REMOTE")
     if run(["git", "status", "--porcelain"], capture=True):
         raise DeployError("working tree is not clean; commit or remove local changes before deployment")
     if explicit:

@@ -1,8 +1,8 @@
 [CmdletBinding(SupportsShouldProcess = $true)]
-param()
+param([Parameter(Mandatory)] [ValidatePattern('^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$')] [string] $VmName)
 
 $ErrorActionPreference = "Stop"
-$name = "mise-prod"
+$name = $VmName
 $switchName = "Default Switch"
 $ownerPattern = '^Managed by naqadata/mise MISE-51$'
 

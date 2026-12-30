@@ -35,7 +35,7 @@ export function FavoritesProvider({ children }: PropsWithChildren) {
   const [saveError, setSaveError] = useState(false);
   const [loadGeneration, setLoadGeneration] = useState(0);
   const writeQueue = useRef<ReturnType<typeof createFavoritesWriteQueue> | null>(null);
-  if (!writeQueue.current) {
+  if (writeQueue.current === null) {
     writeQueue.current = createFavoritesWriteQueue(AsyncStorage, setSaveError);
   }
 

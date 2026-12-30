@@ -50,8 +50,17 @@ if grep -q '^application-debuggable' <<< "$BADGING"; then
 fi
 python3 "$MOBILE_DIR/scripts/android-release-verify-assets.py" "$APK"
 
+CERTIFICATE_FILE="${MISE_ANDROID_CERTIFICATE_FILE:-$MOBILE_DIR/.local/release-certificate.sha256}"
+if [[ ! -f "$CERTIFICATE_FILE" ]]; then
+  echo "Set MISE_ANDROID_CERTIFICATE_FILE or create apps/mobile/.local/release-certificate.sha256 with the trusted signing fingerprint." >&2
+  exit 1
+fi
 CERTIFICATE_SHA256="$("$BUILD_TOOLS" verify --print-certs "$APK" | awk '/certificate SHA-256 digest:/{print tolower($NF); exit}')"
-EXPECTED_SHA256="$(tr -d '[:space:]' < "$MOBILE_DIR/release-certificate.sha256")"
+EXPECTED_SHA256="$(tr -d '[:space:]' < "$CERTIFICATE_FILE" | tr '[:upper:]' '[:lower:]')"
+if [[ ! "$EXPECTED_SHA256" =~ ^[0-9a-f]{64}$ ]]; then
+  echo "The trusted signing fingerprint must contain exactly 64 hexadecimal characters." >&2
+  exit 1
+fi
 if [[ "$CERTIFICATE_SHA256" != "$EXPECTED_SHA256" ]]; then
   echo "Release APK certificate does not match the existing installed Mise identity." >&2
   exit 1

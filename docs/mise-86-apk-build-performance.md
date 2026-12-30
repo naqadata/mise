@@ -15,9 +15,9 @@ Use the pinned toolchain (`mise install`), run `just bootstrap` in a new worktre
 
 If Expo config or the API origin seems stale, remove only `apps/mobile/android/.mise-prebuild-fingerprint` and rerun `just apk`; prebuild will reapply the current configuration by regenerating the Android project. If native build outputs are suspect, `cd apps/mobile/android && ./gradlew clean` clears this worktree's project outputs while keeping the machine-level Gradle dependency and build caches. For a full machine-cache reset, use Gradle's `--stop` and remove only the specific cache that needs repair; deleting `~/.gradle/caches` or the pnpm store discards useful downloads and should not be a routine troubleshooting step. Never copy `node_modules` or build outputs between worktrees.
 
-## Measurements on Dax
+## Measurements on the management workstation
 
-Environment: Dax, macOS 27.3, arm64; Node 22.24.0; pnpm 12.30.1; Expo 58.1.5; Gradle 9.4.1; Android SDK/NDK installed; signing credentials available through the existing Keychain setup. The Poco X7 was attached over ADB during the baseline and identified as model `24095PCADG`. Global Gradle caches were approximately 11 GB and the pnpm store 2.6 GB before this work; the local Gradle task cache is currently about 408 MB. Dependencies were installed from the warm pnpm store; no cold-cache data was collected.
+Environment: the management workstation, macOS 27.3, arm64; Node 22.24.0; pnpm 12.30.1; Expo 58.1.5; Gradle 9.4.1; Android SDK/NDK installed; signing credentials available through the existing Keychain setup. The Poco X7 was attached over ADB during the baseline and identified as model `24095PCADG`. Global Gradle caches were approximately 11 GB and the pnpm store 2.6 GB before this work; the local Gradle task cache is currently about 408 MB. Dependencies were installed from the warm pnpm store; no cold-cache data was collected.
 
 | Scenario | Before | After | Method and notes |
 | --- | ---: | ---: | --- |
@@ -43,4 +43,4 @@ Automated validation: `just test` passed (70 contract tests and 252 Python tests
 
 Every real release build still creates the production JS bundle, packages assets, signs the APK and verifies it. A changed Expo config or `.env` origin runs clean prebuild once for that worktree; a fresh worktree has no local native outputs, so its first build is longer than the recorded same-worktree JS-only and no-change runs. Gradle emits a Gradle 10 deprecation warning from existing dependencies/plugins. Cold-cache cost was not measured. No remote cache, shared mutable output directory or cross-worktree `node_modules` was introduced.
 
-After the cache correctness update, a clean regeneration produced a verified signed release with an embedded JS bundle and no debuggable manifest flag. A subsequent unchanged `just apk` took 5.07 s on Dax. The earlier fresh-worktree measurement predates the change to clean regeneration. Focused regression checks cover unchanged inputs, asset content changes, configuration changes, and retry after prebuild failure.
+After the cache correctness update, a clean regeneration produced a verified signed release with an embedded JS bundle and no debuggable manifest flag. A subsequent unchanged `just apk` took 5.07 s on the management workstation. The earlier fresh-worktree measurement predates the change to clean regeneration. Focused regression checks cover unchanged inputs, asset content changes, configuration changes, and retry after prebuild failure.

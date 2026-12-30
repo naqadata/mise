@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import ipaddress
 import json
+import re
 import subprocess
 import sys
 
@@ -34,8 +35,9 @@ def main() -> int:
     )
     config = json.loads(result.stdout)
     services = config.get("services", {})
-    if config.get("name") != "mise" or set(services) != {"api"}:
-        fail("Compose must use the dedicated mise project with only the API service")
+    project_name = config.get("name", "")
+    if not re.fullmatch(r"[a-z0-9][a-z0-9_-]*", project_name) or set(services) != {"api"}:
+        fail("Compose must use a valid dedicated project name with only the API service")
     api = services["api"]
     user = str(api.get("user", ""))
     try:

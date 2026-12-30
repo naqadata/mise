@@ -1,6 +1,6 @@
 # Local deployment boundary
 
-`compose.yaml` defines the shared local runtime. `compose.dev.yaml` adds the pinned multi-stage image build. `compose.prod.yaml` selects an already-built image without building or publishing it. This is configuration for an isolated local project, not authorization to change Malcolm or deploy a service.
+`compose.yaml` defines the shared local runtime. `compose.dev.yaml` adds the pinned multi-stage image build. `compose.prod.yaml` selects an already-built image without building or publishing it. This is configuration for an isolated local project, not authorization to change the backup host or deploy a service.
 
 Run `just compose-init` to create `.env` and private `.local/{db,data,backups,secrets}` directories. The project name is `mise`; the service process uses the invoking non-root UID/GID and the database, data, and backup paths are bind-mounted from those configurable directories. The API container does not receive a secret mount. `MISE_SECRET_HOST_DIR` reserves the local path for a future separately scoped worker.
 

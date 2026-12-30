@@ -38,7 +38,7 @@ export function SettingsProvider({ children }: PropsWithChildren) {
   const [failedKeys, setFailedKeys] = useState<Set<SettingKey>>(() => new Set());
   const dirtyKeys = useRef(new Set<SettingKey>());
   const writeQueue = useRef<ReturnType<typeof createSettingsWriteQueue> | null>(null);
-  if (!writeQueue.current) {
+  if (writeQueue.current === null) {
     writeQueue.current = createSettingsWriteQueue(storage, (key, failed) => {
       setFailedKeys((current) => {
         if (current.has(key) === failed) return current;

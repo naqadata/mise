@@ -1,6 +1,6 @@
 import { deleteRecipe } from '../src/cookbook/cookbookApi';
 
-jest.mock('expo-constants', () => ({ __esModule: true, default: { expoConfig: { extra: { miseApiOrigin: 'http://cortana:8080' } } } }));
+jest.mock('expo-constants', () => ({ __esModule: true, default: { expoConfig: { extra: { miseApiOrigin: 'http://cookbook.example:8080' } } } }));
 
 const originalFetch = globalThis.fetch;
 
@@ -12,10 +12,10 @@ it('uses no-store and the quoted revision on the private same-origin DELETE', as
 
   await expect(deleteRecipe('synthetic-id', 12)).resolves.toBeUndefined();
 
-  expect(request).toHaveBeenCalledWith('http://cortana:8080/api/recipes/synthetic-id', expect.objectContaining({
+  expect(request).toHaveBeenCalledWith('http://cookbook.example:8080/api/recipes/synthetic-id', expect.objectContaining({
     method: 'DELETE',
     cache: 'no-store',
-    headers: { 'If-Match': '"12"', Origin: 'http://cortana:8080' },
+    headers: { 'If-Match': '"12"', Origin: 'http://cookbook.example:8080' },
   }));
 });
 

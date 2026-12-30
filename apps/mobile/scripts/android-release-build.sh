@@ -7,10 +7,10 @@ APK="$MOBILE_DIR/android/app/build/outputs/apk/release/app-release.apk"
 # available to a later install. Gradle recreates this output as needed.
 rm -f "$APK"
 REPOSITORY_ROOT="$(cd "$MOBILE_DIR/../.." && pwd)"
-KEYCHAIN_SERVICE="com.naqadata.mise.android-release"
-KEYCHAIN_ACCOUNT="$(id -un)"
-KEYSTORE_PATH="$HOME/Library/Application Support/Mise/Android/mise-release.p12"
-KEY_ALIAS="mise-release"
+KEYCHAIN_SERVICE="${MISE_ANDROID_KEYCHAIN_SERVICE:-com.naqadata.mise.android-release}"
+KEYCHAIN_ACCOUNT="${MISE_ANDROID_KEYCHAIN_ACCOUNT:-$(id -un)}"
+KEYSTORE_PATH="${MISE_ANDROID_KEYSTORE_PATH:-$HOME/Library/Application Support/Mise/Android/mise-release.p12}"
+KEY_ALIAS="${MISE_ANDROID_KEY_ALIAS:-mise-release}"
 trap 'status=$?; unset KEYSTORE_PASSWORD MISE_ANDROID_STORE_PASSWORD MISE_ANDROID_KEY_PASSWORD; if (( status != 0 )); then rm -f "$APK"; fi' EXIT
 
 if [[ "$(uname -s)" != "Darwin" ]]; then
